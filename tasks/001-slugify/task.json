@@ -1,0 +1,6 @@
+{
+  "id": "001-slugify",
+  "title": "Slugs keep accents and stray dashes",
+  "issue": "slugify('  Crème Brûlée -- Recipe ') returns '--crème-brûlée----recipe-'. Slugs should be lowercase ASCII words joined by single dashes, with accents removed and no dashes at either end: 'creme-brulee-recipe'.",
+  "touches": ["src/slugify.ts"]
+}

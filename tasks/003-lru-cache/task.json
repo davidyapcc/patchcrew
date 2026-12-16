@@ -1,0 +1,6 @@
+{
+  "id": "003-lru-cache",
+  "title": "LRU cache evicts recently used entries",
+  "issue": "LruCache evicts the entry that was inserted first, not the one used least recently. Reading a key with get() or overwriting it with set() should make it the most recently used, so it survives the next eviction. Example with capacity 2: set a, set b, get a, set c should keep a and c and evict b.",
+  "touches": ["src/lru.ts"]
+}
