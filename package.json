@@ -1,0 +1,40 @@
+{
+  "name": "patchcrew",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A multi-agent crew (planner, coders, tester, reviewer) that fixes bugs in small TypeScript repos, coordinated through Postgres, with recovery and eval gates",
+  "license": "MIT",
+  "author": "David Yap",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/davidyapcc/patchcrew.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "db:migrate": "node --env-file-if-exists=.env src/entry/migrate.ts",
+    "bench": "node --env-file-if-exists=.env src/entry/bench.ts",
+    "check": "pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "packageManager": "pnpm@12.15.0",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
