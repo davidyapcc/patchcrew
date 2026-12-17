@@ -39,6 +39,14 @@ export interface LoopResult {
   readonly messages: readonly MessageParam[];
 }
 
+export interface TurnRecord {
+  /** 1 for the first model call of the loop. */
+  readonly turn: number;
+  readonly model: string;
+  readonly usage: Usage;
+  readonly costUsd: number;
+}
+
 export interface LoopOptions {
   readonly model: ChatModel;
   readonly system: string;
@@ -48,6 +56,11 @@ export interface LoopOptions {
   readonly budget?: Budget;
   /** Sent when the model replies without calling a tool. */
   readonly nudge?: string;
+  /**
+   * Called after every model call, before its tools run. The orchestrator records spend here and
+   * throws to stop a step whose lease is gone or whose run is over budget; the error propagates.
+   */
+  readonly onTurn?: (record: TurnRecord) => Promise<void>;
 }
 
 export const DEFAULT_NUDGE = "Use the tools to make progress. Call finish when the fix is done.";
@@ -59,6 +72,7 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
   const budget = options.budget ?? DEFAULT_BUDGET;
   const messages: MessageParam[] = [{ role: "user", content: options.prompt }];
   let usage = ZERO_USAGE;
+  let spent = 0;
   let turns = 0;
   let toolCalls = 0;
   let idleReplies = 0;
@@ -67,13 +81,13 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     turns,
     toolCalls,
     usage,
-    costUsd: costUsd(options.model.id, usage),
+    costUsd: spent,
     messages,
     ...extra,
   });
 
   while (turns < budget.maxTurns) {
-    if (costUsd(options.model.id, usage) >= budget.maxUsd) return result("budget");
+    if (spent >= budget.maxUsd) return result("budget");
     let turn: Awaited<ReturnType<ChatModel["complete"]>>;
     try {
       turn = await options.model.complete({
@@ -87,8 +101,12 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
       throw error;
     }
     turns++;
+    const model = turn.model ?? options.model.id;
+    const cost = costUsd(model, turn.usage);
     usage = addUsage(usage, turn.usage);
+    spent += cost;
     messages.push(turn.message);
+    await options.onTurn?.({ turn: turns, model, usage: turn.usage, costUsd: cost });
 
     if (turn.toolCalls.length === 0) {
       idleReplies++;

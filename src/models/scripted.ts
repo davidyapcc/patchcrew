@@ -14,7 +14,16 @@ export type ScriptedPolicy = (
   turn: number,
 ) => ScriptedStep | Promise<ScriptedStep>;
 
-export function createScriptedModel(name: string, policy: ScriptedPolicy): ChatModel {
+export interface ScriptedModelOptions {
+  /** Price each turn as this model would be priced (simulated spend for budget and chaos tests). */
+  readonly pricedAs?: string;
+}
+
+export function createScriptedModel(
+  name: string,
+  policy: ScriptedPolicy,
+  options: ScriptedModelOptions = {},
+): ChatModel {
   let callCounter = 0;
   return {
     id: `scripted:${name}`,
@@ -44,6 +53,7 @@ export function createScriptedModel(name: string, policy: ScriptedPolicy): ChatM
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
         },
+        ...(options.pricedAs ? { model: options.pricedAs } : {}),
       };
     },
   };

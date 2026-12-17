@@ -19,6 +19,7 @@ import {
   LeaseLostError,
   listEvents,
   readArtifacts,
+  recordSpend,
   VersionConflictError,
   withTransaction,
 } from "../src/crew/store.ts";
@@ -152,15 +153,16 @@ describe.skipIf(!DATABASE_URL)("crew orchestration (Postgres)", () => {
     const late = {
       output: { plan },
       writes: [{ key: "plan", value: plan, expectedVersion: 0 }],
-      costUsd: 0.01,
     };
+    // The slow worker's model call still costs money, even though its result can't commit.
+    await recordSpend(pool, slow, 1, "anthropic:claude-haiku-5-5", 0.01);
     await expect(completeStep(pool, slow, late, crewTransition)).rejects.toBeInstanceOf(
       LeaseLostError,
     );
-    expect(await failStep(pool, slow, "late", 0)).toBe("lease_lost");
+    expect(await failStep(pool, slow, "late")).toBe("lease_lost");
     expect((await readArtifacts(pool, run.id)).size).toBe(0);
 
-    await completeStep(pool, fast, late, crewTransition);
+    expect(await completeStep(pool, fast, late, crewTransition)).toBe("completed");
     const artifacts = await readArtifacts(pool, run.id);
     expect(artifacts.get("plan")?.version).toBe(1);
     expect((await getRun(pool, run.id)).costUsd).toBeCloseTo(0.01);
@@ -192,7 +194,6 @@ describe.skipIf(!DATABASE_URL)("crew orchestration (Postgres)", () => {
     const write = (content: string) => ({
       output: { changed: ["src/merge.ts"] },
       writes: [{ key: "patch:src/merge.ts", value: { content }, expectedVersion: 0 }],
-      costUsd: 0,
     });
     await completeStep(pool, a, write("from a"), crewTransition);
     await expect(completeStep(pool, b, write("from b"), crewTransition)).rejects.toBeInstanceOf(
@@ -217,7 +218,8 @@ describe.skipIf(!DATABASE_URL)("crew orchestration (Postgres)", () => {
     for (const expected of ["retry", "retry", "failed"] as const) {
       const step = await claimStep(pool, "w", 60_000, run.id);
       if (!step) throw new Error("no step");
-      expect(await failStep(pool, step, "boom", 0.001)).toBe(expected);
+      await recordSpend(pool, step, 1, "anthropic:claude-haiku-5-5", 0.001);
+      expect(await failStep(pool, step, "boom")).toBe(expected);
     }
     const after = await getRun(pool, run.id);
     expect(after.status).toBe("failed");

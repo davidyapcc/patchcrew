@@ -1,6 +1,7 @@
 // The orchestrator's state in Postgres. Workers claim steps with a lease (FOR UPDATE SKIP LOCKED),
 // may only complete the attempt they claimed (fencing), and write shared artifacts with the version
-// they read. Each completion and the transition it causes commit in one transaction.
+// they read. Each completion and the transition it causes commit in one transaction. Spend is
+// recorded per model call, keyed by (step, attempt, turn), so a dead worker's spend still counts.
 import type pg from "pg";
 
 export const ROLES = ["planner", "coder", "tester", "reviewer"] as const;
@@ -301,11 +302,12 @@ async function lockAndFence(tx: Tx, step: ClaimedStep): Promise<RunRow> {
 export interface StepCompletion {
   readonly output: Record<string, unknown>;
   readonly writes: readonly ArtifactWrite[];
-  readonly costUsd: number;
 }
 
 /**
  * Commits a step's result, its artifact writes and the transition it causes, all or nothing.
+ * Idempotent per (worker, attempt): repeating a completion that already committed (say the
+ * acknowledgement was lost) returns "duplicate" and changes nothing.
  * Throws LeaseLostError if another worker took the step over, VersionConflictError on a stale write.
  */
 export async function completeStep(
@@ -313,28 +315,80 @@ export async function completeStep(
   step: ClaimedStep,
   completion: StepCompletion,
   transition: Transition,
-): Promise<void> {
-  await withTransaction(pool, async (tx) => {
-    const run = await lockAndFence(tx, step);
-    for (const write of completion.writes) {
-      await writeArtifact(tx, step, write);
+): Promise<"completed" | "duplicate"> {
+  try {
+    await withTransaction(pool, async (tx) => {
+      const run = await lockAndFence(tx, step);
+      for (const write of completion.writes) {
+        await writeArtifact(tx, step, write);
+      }
+      const { rows } = await tx.client.query(
+        `update steps set status = 'done', output = $2, completed_by = $3,
+           lease_owner = null, lease_expires_at = null, error = null, updated_at = now()
+         where id = $1 returning *`,
+        [step.id, completion.output, step.workerId],
+      );
+      await tx.event(run.id, step.id, "step_completed", {
+        attempt: step.attempt,
+        costUsd: toNumber(rows[0].cost_usd),
+        wrote: completion.writes.map((w) => w.key),
+      });
+      // The run's cost moves as spend is recorded, so read it under the lock.
+      if (run.status === "running") await transition(tx, run, mapStep(rows[0]));
+    });
+    return "completed";
+  } catch (error) {
+    if (error instanceof LeaseLostError) {
+      const { rowCount } = await pool.query(
+        `select 1 from steps where id = $1 and status = 'done' and attempt = $2 and completed_by = $3`,
+        [step.id, step.attempt, step.workerId],
+      );
+      if (rowCount === 1) return "duplicate";
+    }
+    throw error;
+  }
+}
+
+export interface SpendRecord {
+  /** False when this call was already recorded (a repeated write). */
+  readonly recorded: boolean;
+  readonly runCostUsd: number;
+  readonly budgetUsd: number;
+}
+
+/**
+ * Records the cost of one model call against its step and run. Not fenced: money spent by a
+ * worker that lost its lease was still spent. Keyed by (step, attempt, turn), so it is idempotent.
+ */
+export async function recordSpend(
+  pool: pg.Pool,
+  step: ClaimedStep,
+  turn: number,
+  model: string,
+  costUsd: number,
+): Promise<SpendRecord> {
+  return withTransaction(pool, async (tx) => {
+    const inserted = await tx.client.query(
+      `insert into spend (step_id, attempt, turn, run_id, model, cost_usd)
+       values ($1, $2, $3, $4, $5, $6) on conflict do nothing`,
+      [step.id, step.attempt, turn, step.runId, model, costUsd],
+    );
+    const recorded = inserted.rowCount === 1;
+    if (recorded) {
+      await tx.client.query("update steps set cost_usd = cost_usd + $2 where id = $1", [
+        step.id,
+        costUsd,
+      ]);
     }
     const { rows } = await tx.client.query(
-      `update steps set status = 'done', output = $2, cost_usd = cost_usd + $3,
-         lease_owner = null, lease_expires_at = null, error = null, updated_at = now()
-       where id = $1 returning *`,
-      [step.id, completion.output, completion.costUsd],
+      `update runs set cost_usd = cost_usd + $2 where id = $1 returning cost_usd, budget_usd`,
+      [step.runId, recorded ? costUsd : 0],
     );
-    const { rows: runRows } = await tx.client.query(
-      "update runs set cost_usd = cost_usd + $2 where id = $1 returning *",
-      [run.id, completion.costUsd],
-    );
-    await tx.event(run.id, step.id, "step_completed", {
-      attempt: step.attempt,
-      costUsd: completion.costUsd,
-      wrote: completion.writes.map((w) => w.key),
-    });
-    if (run.status === "running") await transition(tx, mapRun(runRows[0]), mapStep(rows[0]));
+    return {
+      recorded,
+      runCostUsd: toNumber(rows[0].cost_usd),
+      budgetUsd: toNumber(rows[0].budget_usd),
+    };
   });
 }
 
@@ -356,13 +410,12 @@ async function writeArtifact(tx: Tx, step: ClaimedStep, write: ArtifactWrite): P
 
 /**
  * Records a failed attempt: the step goes back to pending while attempts remain, otherwise it fails
- * and so does its run. A worker that lost its lease records nothing.
+ * and so does its run. A worker that lost its lease records nothing. Its spend is already recorded.
  */
 export async function failStep(
   pool: pg.Pool,
   step: ClaimedStep,
   error: string,
-  costUsd: number,
 ): Promise<"retry" | "failed" | "lease_lost"> {
   try {
     return await withTransaction(pool, async (tx) => {
@@ -370,14 +423,10 @@ export async function failStep(
       const last = step.attempt >= step.maxAttempts;
       await tx.client.query(
         `update steps set status = $2, lease_owner = null, lease_expires_at = null, error = $3,
-           cost_usd = cost_usd + $4, updated_at = now()
+           updated_at = now()
          where id = $1`,
-        [step.id, last ? "failed" : "pending", error.slice(0, 2000), costUsd],
+        [step.id, last ? "failed" : "pending", error.slice(0, 2000)],
       );
-      await tx.client.query("update runs set cost_usd = cost_usd + $2 where id = $1", [
-        run.id,
-        costUsd,
-      ]);
       await tx.event(run.id, step.id, last ? "step_failed" : "step_retry", {
         attempt: step.attempt,
         error: error.slice(0, 500),
@@ -410,6 +459,22 @@ export async function stopRun(
     await tx.event(step.runId, step.id, "step_failed", { reason });
     await tx.finishRun(step.runId, status, reason);
   });
+}
+
+/** Appends an event outside any step transaction (for example, a model retry). */
+export async function logEvent(
+  pool: pg.Pool,
+  runId: string,
+  stepId: string | null,
+  kind: string,
+  data: object = {},
+): Promise<void> {
+  await pool.query("insert into events (run_id, step_id, kind, data) values ($1, $2, $3, $4)", [
+    runId,
+    stepId,
+    kind,
+    data,
+  ]);
 }
 
 export async function listEvents(

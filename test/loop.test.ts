@@ -104,4 +104,37 @@ describe("runAgentLoop", () => {
     });
     await expect(run(model)).rejects.toThrow("bug");
   });
+
+  it("reports every model call, priced by the model that answered, and stops if the hook throws", async () => {
+    const records: unknown[] = [];
+    const policy: ScriptedPolicy = (_r, turn) =>
+      turn === 0 ? { toolCalls: [{ name: "a", input: {} }] } : finish;
+    const result = await runAgentLoop({
+      model: createScriptedModel("t", policy, { pricedAs: "anthropic:claude-haiku-5-5" }),
+      system: "s",
+      prompt: "p",
+      tools: [],
+      execute: echo,
+      onTurn: async (r) => {
+        records.push(r);
+      },
+    });
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({ turn: 1, model: "anthropic:claude-haiku-5-5" });
+    const total = (records as { costUsd: number }[]).reduce((sum, r) => sum + r.costUsd, 0);
+    expect(total).toBeGreaterThan(0);
+    expect(result.costUsd).toBeCloseTo(total, 12);
+
+    const stopped = runAgentLoop({
+      model: createScriptedModel("t", policy),
+      system: "s",
+      prompt: "p",
+      tools: [],
+      execute: echo,
+      onTurn: async () => {
+        throw new Error("lease gone");
+      },
+    });
+    await expect(stopped).rejects.toThrow("lease gone");
+  });
 });
