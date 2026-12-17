@@ -1,0 +1,6 @@
+{
+  "id": "004-bill-split",
+  "title": "Bill split loses cents",
+  "issue": "Splitting a RM 19.99 bill between 3 people gives parts that add up to RM 19.96. Two bugs: parseAmount('19.99') returns 1998 cents instead of 1999, and splitEvenly(1999, 3) drops the leftover cents. The parts must always add up to the total, differ by at most one cent, and give any leftover cents to the first people in the list: splitEvenly(1999, 3) should be [667, 666, 666].",
+  "touches": ["src/parse.ts", "src/split.ts"]
+}

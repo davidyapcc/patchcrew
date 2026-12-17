@@ -1,0 +1,6 @@
+{
+  "id": "005-csv-line",
+  "title": "CSV parser splits quoted fields",
+  "issue": "parseCsvLine splits on every comma, so 'Tan,\"Kuala Lumpur, MY\",3' gives four fields instead of three. Fields wrapped in double quotes may contain commas, and a doubled quote inside a quoted field (\"\") stands for one quote character. Empty fields, including a trailing one after the last comma, must be kept as empty strings.",
+  "touches": ["src/csv.ts"]
+}
