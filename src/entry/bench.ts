@@ -1,11 +1,10 @@
-// CLI: pnpm bench --mode <single|crew> --provider <scripted-oracle|scripted-idle|anthropic|ollama>
+// CLI: pnpm bench --mode <single|crew> --provider <scripted-oracle|scripted-idle|scripted-replan|
+// anthropic|ollama> [--fallback-provider anthropic|ollama --fallback-model <id>]
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import pg from "pg";
 import { type Budget, DEFAULT_BUDGET } from "../agents/loop.ts";
-import { IDLE_CREW, ORACLE_CREW, scriptedCrew } from "../bench/crew-policies.ts";
-import { idlePolicy, oraclePolicy } from "../bench/policies.ts";
 import {
   type AgentMode,
   type AgentRunner,
@@ -14,13 +13,10 @@ import {
   runBenchmark,
   singleAgentRunner,
 } from "../bench/run.ts";
-import type { Role } from "../crew/store.ts";
 import { loadMigrations, migrate } from "../db/migrate.ts";
-import { createAnthropicModel, type Effort } from "../models/anthropic.ts";
-import { createOllamaModel } from "../models/ollama.ts";
-import { createScriptedModel } from "../models/scripted.ts";
-import type { ChatModel } from "../models/types.ts";
+import { DEFAULT_RETRY } from "../models/resilient.ts";
 import { loadTasks, type Task } from "../tasks/tasks.ts";
+import { crewModelFor, fallbackModel, SCRIPTED_PROVIDERS, singleModelFor } from "./providers.ts";
 
 const { values } = parseArgs({
   options: {
@@ -37,43 +33,22 @@ const { values } = parseArgs({
     "min-solved": { type: "string" },
     "max-solved": { type: "string" },
     out: { type: "string", default: "results" },
+    "fallback-provider": { type: "string" },
+    "fallback-model": { type: "string" },
   },
 });
 
 const mode = values.mode as AgentMode;
 if (mode !== "single" && mode !== "crew") throw new Error(`Unknown mode: ${values.mode}`);
 
-function liveModel(): ChatModel {
-  if (values.provider === "anthropic") {
-    return createAnthropicModel({
-      ...(values.model ? { model: values.model } : {}),
-      effort: values.effort as Effort,
-    });
-  }
-  if (values.provider === "ollama") {
-    return createOllamaModel({
-      ...(values.model ? { model: values.model } : {}),
-      ...(process.env.OLLAMA_BASE_URL ? { baseUrl: process.env.OLLAMA_BASE_URL } : {}),
-    });
-  }
-  throw new Error(`Unknown provider: ${values.provider}`);
-}
-
-function singleModelFor(): (task: Task) => ChatModel {
-  if (values.provider === "scripted-oracle") {
-    return (task) => createScriptedModel("oracle", oraclePolicy(task));
-  }
-  if (values.provider === "scripted-idle") return () => createScriptedModel("idle", idlePolicy);
-  const model = liveModel();
-  return () => model;
-}
-
-function crewModelFor(): (role: Role, task: Task) => ChatModel {
-  if (values.provider === "scripted-oracle") return scriptedCrew("oracle", ORACLE_CREW);
-  if (values.provider === "scripted-idle") return scriptedCrew("idle", IDLE_CREW);
-  const model = liveModel();
-  return () => model;
-}
+const flags = {
+  provider: values.provider,
+  model: values.model,
+  effort: values.effort,
+  fallbackProvider: values["fallback-provider"],
+  fallbackModel: values["fallback-model"],
+};
+const live = !SCRIPTED_PROVIDERS.includes(values.provider);
 
 const allTasks = await loadTasks();
 const wanted = values.tasks?.split(",").map((id) => id.trim());
@@ -90,7 +65,7 @@ let pool: pg.Pool | undefined;
 let runAgent: AgentRunner;
 let modelId: string;
 if (mode === "single") {
-  const modelFor = singleModelFor();
+  const modelFor = singleModelFor(flags);
   modelId = modelFor(tasks[0] as Task).id;
   runAgent = singleAgentRunner(modelFor, budget);
 } else {
@@ -103,7 +78,8 @@ if (mode === "single") {
   } finally {
     client.release();
   }
-  const modelFor = crewModelFor();
+  const modelFor = crewModelFor(flags);
+  const fallback = fallbackModel(flags);
   modelId = modelFor("coder", tasks[0] as Task).id;
   runAgent = crewRunner({
     pool,
@@ -113,6 +89,8 @@ if (mode === "single") {
     roleBudget: { ...budget, maxTurns: Math.min(budget.maxTurns, 15) },
     maxRounds: Number(values["max-rounds"]),
     concurrency: Number(values.concurrency),
+    ...(live ? { retry: DEFAULT_RETRY } : {}),
+    ...(fallback ? { fallbackFor: () => fallback } : {}),
   });
 }
 
