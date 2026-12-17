@@ -89,6 +89,8 @@ jobs:
       # The oracle applies each reference fix through the agents' own tools: every task must pass.
       - run: pnpm bench --mode single --provider scripted-oracle --min-solved 5
       - run: pnpm bench --mode crew --provider scripted-oracle --min-solved 5
+      # A planner that under-plans: multi-file tasks only pass through file requests and a re-plan.
+      - run: pnpm bench --mode crew --provider scripted-replan --min-solved 5
       # Agents that change nothing must solve nothing, or the grader is broken.
       - run: pnpm bench --mode single --provider scripted-idle --max-solved 0
       - run: pnpm bench --mode crew --provider scripted-idle --max-solved 0
