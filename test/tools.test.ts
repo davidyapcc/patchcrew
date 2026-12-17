@@ -85,7 +85,7 @@ describe("tools", () => {
       {
         content: "Finished.",
         isError: false,
-        finishSummary: "Fixed add.",
+        final: { summary: "Fixed add." },
       },
     );
     await ws.dispose();
