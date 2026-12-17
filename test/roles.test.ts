@@ -216,6 +216,65 @@ describe("roles", () => {
     expect(result.writes[0]).toMatchObject({ key: "review", value: { round: 1, approve: true } });
   });
 
+  it("coder: asks for a file nobody owns, and the request is checked", async () => {
+    let prompt = "";
+    let results: unknown;
+    const result = await executeStep(
+      context(
+        "coder",
+        (request, turn) => {
+          prompt = promptOf(request);
+          const steps = [
+            {
+              toolCalls: [
+                {
+                  name: "request_files",
+                  input: { files: ["src/overlap.ts", "src/nope.ts", "../x"], reason: "r" },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                { name: "request_files", input: { files: ["src/merge.ts"], reason: "needed" } },
+              ],
+            },
+          ];
+          results = request.messages.at(-1)?.content;
+          return steps[Math.min(turn, 1)] as ReturnType<ScriptedPolicy>;
+        },
+        { files: ["src/overlap.ts"], instructions: "Fix overlap.", others: [] },
+      ),
+    );
+    expect(prompt).toContain("Files other coders own: none");
+    expect(JSON.stringify(results)).toContain("You already own src/overlap.ts");
+    expect(JSON.stringify(results)).toContain("No such file under src/: src/nope.ts");
+    expect(result.output).toMatchObject({
+      changed: [],
+      request: { files: ["src/merge.ts"], reason: "needed" },
+    });
+  });
+
+  it("planner: re-plans with the coders' requests and the current plan in view", async () => {
+    let prompt = "";
+    await executeStep(
+      context(
+        "planner",
+        (request, turn) => {
+          prompt = promptOf(request);
+          return ORACLE_CREW.planner(ranges)(request, turn);
+        },
+        { requests: [{ subtask: 0, files: ["src/merge.ts"], reason: "needed" }] },
+        [
+          ["plan", { subtasks: [{ files: ["src/overlap.ts"], instructions: "x" }] }],
+          ["patch:src/overlap.ts", { content: "fixed" }],
+        ],
+      ),
+    );
+    expect(prompt).toContain("Current plan:");
+    expect(prompt).toContain("- Subtask 1 needs src/merge.ts: needed");
+    expect(prompt).toContain("Already changed (kept): src/overlap.ts");
+  });
+
   it("fails the attempt on a provider error", async () => {
     const down: ScriptedPolicy = () => {
       throw new ModelHttpError("Anthropic", 529, "overloaded");

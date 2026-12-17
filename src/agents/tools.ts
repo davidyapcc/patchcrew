@@ -15,6 +15,8 @@ export interface ToolContext {
   readonly runTests?: (dir: string) => Promise<TestRunResult>;
   /** Returns why a write to `path` is not allowed, or null to allow it. Default: allow. */
   readonly writeRule?: (path: string) => string | null;
+  /** The files this agent owns, for tools that reason about ownership (coders only). */
+  readonly ownedFiles?: readonly string[];
 }
 
 export interface ToolOutcome {

@@ -1,8 +1,13 @@
 // Scripted crew roles for the offline benchmark and tests. The oracle crew applies each reference
 // fix through the real roles: the planner gives every touched file its own coder, coders write the
 // reference content for the files they own, and the reviewer approves only a passing test run.
+// A coder that needs a touched file nobody owns asks for it, so a short plan is re-planned.
 import type { Role } from "../crew/store.ts";
-import { createScriptedModel, type ScriptedPolicy } from "../models/scripted.ts";
+import {
+  createScriptedModel,
+  type ScriptedModelOptions,
+  type ScriptedPolicy,
+} from "../models/scripted.ts";
 import type { ChatModel, ModelRequest } from "../models/types.ts";
 import type { Task } from "../tasks/tasks.ts";
 
@@ -23,6 +28,16 @@ const at =
   (_request, turn) =>
     steps[Math.min(turn, steps.length - 1)] as ReturnType<ScriptedPolicy>;
 
+/** Files owned by the other coders, read back from the prompt. */
+export function othersFiles(request: ModelRequest): string[] {
+  const match = /^Files other coders own: (.+)$/m.exec(promptOf(request));
+  return match?.[1] === "none" ? [] : (match?.[1]?.split(", ").filter(Boolean) ?? []);
+}
+
+/** True when the planner is re-planning after coders asked for files. */
+export const isReplan = (request: ModelRequest) =>
+  /^Coders asked for files they don't own:/m.test(promptOf(request));
+
 export function oraclePlanner(task: Task): ScriptedPolicy {
   return at([
     { toolCalls: [{ name: "list_files", input: {} }] },
@@ -42,6 +57,8 @@ export function oraclePlanner(task: Task): ScriptedPolicy {
 export function oracleCoder(task: Task): ScriptedPolicy {
   return (request, turn) => {
     const owned = ownedFiles(request);
+    const taken = new Set([...owned, ...othersFiles(request)]);
+    const unowned = task.touches.filter((file) => !taken.has(file));
     const steps = [
       { toolCalls: owned.map((path) => ({ name: "read_file", input: { path } })) },
       {
@@ -50,9 +67,38 @@ export function oracleCoder(task: Task): ScriptedPolicy {
           .map((path) => ({ name: "write_file", input: { path, content: task.solution[path] } })),
       },
       { toolCalls: [{ name: "run_tests", input: {} }] },
-      { toolCalls: [{ name: "finish", input: { summary: `Fixed ${owned.join(", ")}.` } }] },
+      unowned.length > 0
+        ? {
+            toolCalls: [
+              {
+                name: "request_files",
+                input: { files: unowned, reason: "The fix also needs these." },
+              },
+            ],
+          }
+        : { toolCalls: [{ name: "finish", input: { summary: `Fixed ${owned.join(", ")}.` } }] },
     ];
     return steps[Math.min(turn, steps.length - 1)] as ReturnType<ScriptedPolicy>;
+  };
+}
+
+/**
+ * Plans too narrowly at first: only the first touched file gets an owner. On a re-plan it gives
+ * every touched file its own coder, like the oracle. Exercises file requests and re-planning.
+ */
+export function narrowPlanner(task: Task): ScriptedPolicy {
+  const full = oraclePlanner(task);
+  return (request, turn) => {
+    if (isReplan(request) || turn === 0) return full(request, turn);
+    const first = task.touches[0] as string;
+    return {
+      toolCalls: [
+        {
+          name: "submit_plan",
+          input: { subtasks: [{ files: [first], instructions: `Fix ${first}.` }] },
+        },
+      ],
+    };
   };
 }
 
@@ -90,7 +136,14 @@ export const ORACLE_CREW: CrewPolicies = {
 
 export const IDLE_CREW: CrewPolicies = { ...ORACLE_CREW, coder: () => idleCoder };
 
-export function scriptedCrew(name: string, policies: CrewPolicies) {
+/** The oracle crew with a planner that under-plans, so multi-file tasks need a re-plan. */
+export const REPLAN_CREW: CrewPolicies = { ...ORACLE_CREW, planner: narrowPlanner };
+
+export function scriptedCrew(
+  name: string,
+  policies: CrewPolicies,
+  options: ScriptedModelOptions = {},
+) {
   return (role: Role, task: Task): ChatModel =>
-    createScriptedModel(`${name}-${role}`, policies[role](task));
+    createScriptedModel(`${name}-${role}`, policies[role](task), options);
 }
