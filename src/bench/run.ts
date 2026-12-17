@@ -1,27 +1,72 @@
-// Runs an agent over benchmark tasks, grades each patch with the hidden tests and summarises.
-
-import type { Budget, LoopStopReason } from "../agents/loop.ts";
-import { type AgentRunResult, runSingleAgent } from "../agents/single.ts";
+// Runs an agent (single or crew) over benchmark tasks, grades each patch with the hidden tests and
+// summarises. Both modes report the same fields so they can be compared row by row.
+import type { Budget } from "../agents/loop.ts";
+import { runSingleAgent } from "../agents/single.ts";
+import { type CrewOptions, runCrew } from "../crew/orchestrator.ts";
 import type { ChatModel, Usage } from "../models/types.ts";
 import type { NetworkIsolation } from "../sandbox/runner.ts";
+import type { Patch } from "../sandbox/workspace.ts";
 import { gradePatch, type Task } from "../tasks/tasks.ts";
 
-export type AgentMode = "single";
+export type AgentMode = "single" | "crew";
 
-export interface TaskResult {
-  readonly taskId: string;
-  readonly solved: boolean;
-  readonly stopReason: LoopStopReason;
+/** What one agent run produced, before grading. */
+export interface AgentOutcome {
+  readonly patch: Patch;
+  /** Loop stop reason (single) or run status (crew). */
+  readonly stopReason: string;
   readonly turns: number;
   readonly toolCalls: number;
   readonly usage: Usage;
   readonly costUsd: number;
+  /** Review rounds (crew only). */
+  readonly rounds?: number;
+  readonly error?: string;
+}
+
+export type AgentRunner = (task: Task) => Promise<AgentOutcome>;
+
+export function singleAgentRunner(
+  modelFor: (task: Task) => ChatModel,
+  budget?: Budget,
+): AgentRunner {
+  return async (task) => {
+    const run = await runSingleAgent(task, modelFor(task), budget ? { budget } : {});
+    return {
+      patch: run.patch,
+      stopReason: run.loop.stopReason,
+      turns: run.loop.turns,
+      toolCalls: run.loop.toolCalls,
+      usage: run.loop.usage,
+      costUsd: run.loop.costUsd,
+      ...(run.loop.error ? { error: run.loop.error } : {}),
+    };
+  };
+}
+
+export function crewRunner(options: CrewOptions): AgentRunner {
+  return async (task) => {
+    const result = await runCrew(task, options);
+    return {
+      patch: result.patch,
+      stopReason: result.run.status,
+      turns: result.turns,
+      toolCalls: result.toolCalls,
+      usage: result.usage,
+      costUsd: result.run.costUsd,
+      rounds: result.rounds,
+    };
+  };
+}
+
+export interface TaskResult extends Omit<AgentOutcome, "patch"> {
+  readonly taskId: string;
+  readonly solved: boolean;
   readonly durationMs: number;
   /** Grading run: the original visible tests plus the hidden ones. */
   readonly gradingTests: { readonly passed: number; readonly failed: number };
   readonly filesChanged: readonly string[];
   readonly isolation: NetworkIsolation;
-  readonly error?: string;
 }
 
 export interface BenchmarkReport {
@@ -38,20 +83,17 @@ export interface BenchmarkReport {
 
 export interface BenchmarkOptions {
   readonly tasks: readonly Task[];
-  /** A fresh model per task, so scripted policies can depend on the task. */
-  readonly modelFor: (task: Task) => ChatModel;
-  readonly mode?: AgentMode;
-  readonly budget?: Budget;
+  readonly mode: AgentMode;
+  readonly model: string;
+  readonly runAgent: AgentRunner;
   /** Spend cap for the whole run, checked before each task. */
   readonly maxTotalUsd?: number;
   readonly onResult?: (result: TaskResult) => void;
 }
 
 export async function runBenchmark(options: BenchmarkOptions): Promise<BenchmarkReport> {
-  const mode = options.mode ?? "single";
   const startedAt = new Date().toISOString();
   const results: TaskResult[] = [];
-  let modelId = "";
   let spent = 0;
   let stoppedEarly = false;
   for (const task of options.tasks) {
@@ -59,36 +101,25 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
       stoppedEarly = true;
       break;
     }
-    const model = options.modelFor(task);
-    modelId = model.id;
     const started = Date.now();
-    const run: AgentRunResult = await runSingleAgent(
-      task,
-      model,
-      options.budget ? { budget: options.budget } : {},
-    );
-    const grade = await gradePatch(task, run.patch);
+    const { patch, ...outcome } = await options.runAgent(task);
+    const grade = await gradePatch(task, patch);
     const result: TaskResult = {
+      ...outcome,
       taskId: task.id,
       solved: grade.solved,
-      stopReason: run.loop.stopReason,
-      turns: run.loop.turns,
-      toolCalls: run.loop.toolCalls,
-      usage: run.loop.usage,
-      costUsd: run.loop.costUsd,
       durationMs: Date.now() - started,
       gradingTests: { passed: grade.tests.passed, failed: grade.tests.failed },
-      filesChanged: Object.keys(run.patch).sort(),
+      filesChanged: Object.keys(patch).sort(),
       isolation: grade.tests.isolation,
-      ...(run.loop.error ? { error: run.loop.error } : {}),
     };
     results.push(result);
     spent += result.costUsd;
     options.onResult?.(result);
   }
   return {
-    mode,
-    model: modelId,
+    mode: options.mode,
+    model: options.model,
     startedAt,
     results,
     solved: results.filter((r) => r.solved).length,
@@ -99,17 +130,18 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
 }
 
 export function formatReportMarkdown(report: BenchmarkReport): string {
+  const crew = report.mode === "crew";
   const lines = [
-    `# Benchmark: ${report.mode} agent on ${report.model}`,
+    `# Benchmark: ${report.mode === "crew" ? "crew" : "single agent"} on ${report.model}`,
     "",
     `Started ${report.startedAt}. Solved **${report.solved}/${report.total}**, total cost USD ${report.costUsd.toFixed(4)}.${report.stoppedEarly ? " Stopped early at the spend cap." : ""}`,
     "",
-    "| Task | Solved | Stop | Turns | Tool calls | Tests passed (visible + hidden) | Tokens in/out | USD | Seconds |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    `| Task | Solved | Stop |${crew ? " Rounds |" : ""} Turns | Tool calls | Tests passed (visible + hidden) | Tokens in/out | USD | Seconds |`,
+    `| --- | --- | --- |${crew ? " --- |" : ""} --- | --- | --- | --- | --- | --- |`,
   ];
   for (const r of report.results) {
     lines.push(
-      `| ${r.taskId} | ${r.solved ? "yes" : "no"} | ${r.stopReason} | ${r.turns} | ${r.toolCalls} | ${r.gradingTests.passed}/${r.gradingTests.passed + r.gradingTests.failed} | ${r.usage.inputTokens}/${r.usage.outputTokens} | ${r.costUsd.toFixed(4)} | ${(r.durationMs / 1000).toFixed(1)} |`,
+      `| ${r.taskId} | ${r.solved ? "yes" : "no"} | ${r.stopReason} |${crew ? ` ${r.rounds ?? 0} |` : ""} ${r.turns} | ${r.toolCalls} | ${r.gradingTests.passed}/${r.gradingTests.passed + r.gradingTests.failed} | ${r.usage.inputTokens}/${r.usage.outputTokens} | ${r.costUsd.toFixed(4)} | ${(r.durationMs / 1000).toFixed(1)} |`,
     );
   }
   return `${lines.join("\n")}\n`;
