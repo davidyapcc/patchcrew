@@ -85,11 +85,26 @@ describe.skipIf(!url)("migrate (Postgres)", () => {
         [taskId, status],
       );
     await expect(insert("running", false)).resolves.toBeDefined();
-    await expect(insert("solved", true)).resolves.toBeDefined();
-    await expect(insert("solved", false)).rejects.toThrow("runs_finished_at_matches_status");
+    await expect(insert("approved", true)).resolves.toBeDefined();
+    await expect(insert("approved", false)).rejects.toThrow("runs_finished_at_matches_status");
     await expect(insert("running", true)).rejects.toThrow("runs_finished_at_matches_status");
     await expect(insert("paused", false)).rejects.toThrow("check constraint");
+    await expect(insert("solved", true)).rejects.toThrow("check constraint");
     await expect(insert("running", false, "slugify")).rejects.toThrow("check constraint");
+  });
+
+  it("maps day-1 run statuses to crew outcomes", async () => {
+    const client = await connect();
+    const migrations = await loadMigrations();
+    await migrate(client, migrations.slice(0, 1));
+    await client.query(
+      `insert into runs (task_id, mode, model, status, finished_at) values
+         ('001-slugify', 'single', 'm', 'solved', now()),
+         ('001-slugify', 'single', 'm', 'unsolved', now())`,
+    );
+    await migrate(client, migrations);
+    const { rows } = await client.query("select status from runs order by status");
+    expect(rows.map((r) => r.status)).toEqual(["approved", "rejected"]);
   });
 });
 
