@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { idlePolicy, oraclePolicy } from "../src/bench/policies.ts";
-import { formatReportMarkdown, runBenchmark } from "../src/bench/run.ts";
+import { formatReportMarkdown, runBenchmark, singleAgentRunner } from "../src/bench/run.ts";
 import { createScriptedModel } from "../src/models/scripted.ts";
 import type { ChatModel } from "../src/models/types.ts";
 import { loadTasks } from "../src/tasks/tasks.ts";
@@ -11,7 +11,9 @@ describe("offline benchmark", () => {
   it("the oracle solves every task through the agent's own tools", async () => {
     const report = await runBenchmark({
       tasks,
-      modelFor: (task) => createScriptedModel("oracle", oraclePolicy(task)),
+      mode: "single",
+      model: "scripted:oracle",
+      runAgent: singleAgentRunner((task) => createScriptedModel("oracle", oraclePolicy(task))),
     });
     expect(report.solved).toBe(tasks.length);
     for (const result of report.results) {
@@ -24,7 +26,9 @@ describe("offline benchmark", () => {
   it("an agent that changes nothing solves nothing", async () => {
     const report = await runBenchmark({
       tasks,
-      modelFor: () => createScriptedModel("idle", idlePolicy),
+      mode: "single",
+      model: "scripted:idle",
+      runAgent: singleAgentRunner(() => createScriptedModel("idle", idlePolicy)),
     });
     expect(report.solved).toBe(0);
   });
@@ -41,7 +45,9 @@ describe("offline benchmark", () => {
     const seen: string[] = [];
     const report = await runBenchmark({
       tasks,
-      modelFor: () => priced,
+      mode: "single",
+      model: priced.id,
+      runAgent: singleAgentRunner(() => priced),
       maxTotalUsd: 0.15,
       onResult: (r) => seen.push(r.taskId),
     });
@@ -54,7 +60,9 @@ describe("offline benchmark", () => {
   it("formats a markdown table", async () => {
     const report = await runBenchmark({
       tasks: tasks.slice(0, 1),
-      modelFor: (task) => createScriptedModel("oracle", oraclePolicy(task)),
+      mode: "single",
+      model: "scripted:oracle",
+      runAgent: singleAgentRunner((task) => createScriptedModel("oracle", oraclePolicy(task))),
     });
     const md = formatReportMarkdown(report);
     expect(md).toContain("# Benchmark: single agent on scripted:oracle");

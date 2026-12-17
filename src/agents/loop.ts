@@ -29,7 +29,8 @@ export type LoopStopReason = "finished" | "max_turns" | "budget" | "no_progress"
 
 export interface LoopResult {
   readonly stopReason: LoopStopReason;
-  readonly finishSummary?: string;
+  /** The value the final tool returned, when the loop stopped on it. */
+  readonly final?: unknown;
   readonly turns: number;
   readonly toolCalls: number;
   readonly usage: Usage;
@@ -45,7 +46,11 @@ export interface LoopOptions {
   readonly tools: readonly ToolDefinition[];
   readonly execute: (call: ToolCall) => Promise<ToolOutcome>;
   readonly budget?: Budget;
+  /** Sent when the model replies without calling a tool. */
+  readonly nudge?: string;
 }
+
+export const DEFAULT_NUDGE = "Use the tools to make progress. Call finish when the fix is done.";
 
 /** Replies in a row with no tool call before the loop gives up. */
 const MAX_IDLE_REPLIES = 2;
@@ -93,7 +98,7 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
         content:
           turn.stopReason === "max_tokens"
             ? "Your reply was cut off. Make smaller edits, and use the tools to act."
-            : "Use the tools to make progress. Call finish when the fix is done.",
+            : (options.nudge ?? DEFAULT_NUDGE),
       });
       continue;
     }
@@ -101,7 +106,8 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
 
     // Every result goes back in one user message, in the order the calls were made.
     const results: Anthropic.ToolResultBlockParam[] = [];
-    let finishSummary: string | undefined;
+    let final: unknown;
+    let finished = false;
     for (const call of turn.toolCalls) {
       toolCalls++;
       const outcome = await options.execute(call);
@@ -111,10 +117,13 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
         content: outcome.content,
         ...(outcome.isError ? { is_error: true } : {}),
       });
-      if (outcome.finishSummary !== undefined) finishSummary = outcome.finishSummary;
+      if (outcome.final !== undefined) {
+        final = outcome.final;
+        finished = true;
+      }
     }
     messages.push({ role: "user", content: results });
-    if (finishSummary !== undefined) return result("finished", { finishSummary });
+    if (finished) return result("finished", { final });
   }
   return result("max_turns");
 }

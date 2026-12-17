@@ -7,7 +7,7 @@ import { type ChatModel, ModelHttpError } from "../src/models/types.ts";
 const finish = { toolCalls: [{ name: "finish", input: { summary: "done" } }] };
 const echo = async (c: { name: string; input: unknown }): Promise<ToolOutcome> =>
   c.name === "finish"
-    ? { content: "Finished.", isError: false, finishSummary: "done" }
+    ? { content: "Finished.", isError: false, final: { summary: "done" } }
     : { content: `ran ${c.name}`, isError: c.name === "bad" };
 
 const run = (model: ChatModel, budget = DEFAULT_BUDGET) =>
@@ -27,7 +27,7 @@ describe("runAgentLoop", () => {
     const result = await run(createScriptedModel("t", policy));
     expect(result).toMatchObject({
       stopReason: "finished",
-      finishSummary: "done",
+      final: { summary: "done" },
       turns: 2,
       toolCalls: 3,
     });

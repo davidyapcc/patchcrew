@@ -45,10 +45,18 @@ export class Workspace {
     this.#original = original;
   }
 
-  /** Copies `sourceDir` into a fresh temp directory and remembers its files for diffing. */
-  static async fromDirectory(sourceDir: string): Promise<Workspace> {
+  /**
+   * Copies `sourceDir` into a fresh temp directory, applies `overlay` (changes other agents already
+   * made), and remembers the result as the baseline for diff().
+   */
+  static async fromDirectory(sourceDir: string, overlay: Patch = {}): Promise<Workspace> {
     const root = await mkdtemp(path.join(tmpdir(), "patchcrew-ws-"));
     await cp(sourceDir, root, { recursive: true });
+    for (const [file, content] of Object.entries(overlay)) {
+      const target = path.join(root, safeRelativePath(file));
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, content, "utf8");
+    }
     const original = new Map<string, string>();
     for (const file of await listRepoFiles(root)) {
       original.set(file, await readFile(path.join(root, file), "utf8"));
