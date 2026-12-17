@@ -8,6 +8,14 @@
 - **Agent loop:** ask the model, run the tools it calls, send the results back; stop on finish, budget, no progress or a provider error.
 - **Budget:** turns, USD and max tokens per call for one loop; the benchmark adds a total USD cap for the run.
 - **Single agent:** the baseline, one agent with every tool.
-- **Crew:** planner, coders, tester and reviewer coordinated by the orchestrator (from day 2).
+- **Crew:** planner, coders, tester and reviewer coordinated by the orchestrator.
+- **Run:** one attempt at one task, in one mode. Ends `approved`, `rejected` (reviewer said no after the last round), `out_of_budget` or `failed`. Separately, `solved` records the grader's verdict.
+- **Step:** one role's turn in a run, for one round (and, for coders, one subtask). At most one step per slot (run, round, role, subtask).
+- **Round:** coders, tester and reviewer once. A rejected review starts the next round with the reviewer's feedback, up to `max_rounds`.
+- **Plan:** the planner's split of the fix into 1 to 3 subtasks, each with the files it owns. A file has one owner.
+- **Lease:** a worker's time-limited claim on a step, renewed by heartbeat. A step whose lease expired can be claimed again (a new attempt), and the old worker can no longer commit it.
+- **Attempt:** one claim of a step. A step fails the run after `max_attempts`.
+- **Artifact:** shared state of a run, keyed `plan`, `review`, `patch:src/...` or `test:test/...`, each with a version. A write names the version it read; a stale one is refused.
+- **Event:** one line of the run's append-only log (step created, claimed, retried, completed; run finished).
 - **Orchestrator:** plain code, not a model. Assigns steps, holds leases, retries and resumes runs through Postgres.
 - **Scripted model:** a deterministic stand-in for a real model. `oracle` applies the reference fix through the tools; `idle` changes nothing.

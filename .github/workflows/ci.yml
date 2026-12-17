@@ -60,8 +60,24 @@ jobs:
         run: pnpm db:migrate
 
   bench:
-    name: Offline benchmark gate (scripted model)
+    name: Offline benchmark gate (scripted models)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # Throwaway CI database: trust auth, so no password appears anywhere.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: patchcrew_bench
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres@localhost:5432/patchcrew_bench
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -70,10 +86,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The oracle applies each reference fix through the agent's own tools: every task must pass.
-      - run: pnpm bench --provider scripted-oracle --min-solved 5
-      # An agent that changes nothing must solve nothing, or the grader is broken.
-      - run: pnpm bench --provider scripted-idle --max-solved 0
+      # The oracle applies each reference fix through the agents' own tools: every task must pass.
+      - run: pnpm bench --mode single --provider scripted-oracle --min-solved 5
+      - run: pnpm bench --mode crew --provider scripted-oracle --min-solved 5
+      # Agents that change nothing must solve nothing, or the grader is broken.
+      - run: pnpm bench --mode single --provider scripted-idle --max-solved 0
+      - run: pnpm bench --mode crew --provider scripted-idle --max-solved 0
       - name: Upload benchmark reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
