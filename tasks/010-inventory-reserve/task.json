@@ -1,0 +1,9 @@
+{
+  "id": "010-inventory-reserve",
+  "title": "Two orders can reserve the last unit, and failed orders keep their reservations",
+  "issue": "We oversold a product: with 1 unit on hand, two orders for 1 unit each were both accepted. Stock.reserve must refuse (throw OutOfStockError) when the quantity is more than what is still available after other reservations, not just more than what is on hand. Separately, placeOrder is meant to be all or nothing: when one line of an order can't be reserved, the order is refused, but the lines before it stay reserved, so stock leaks. A refused order must leave every reservation as it was before the call.",
+  "touches": [
+    "src/order.ts",
+    "src/stock.ts"
+  ]
+}

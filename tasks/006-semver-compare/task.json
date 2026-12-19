@@ -1,0 +1,8 @@
+{
+  "id": "006-semver-compare",
+  "title": "Version sorting puts 1.10 before 1.9",
+  "issue": "Sorting releases with sortVersions gives [\"1.10.0\", \"1.9.0\"]: versions are compared as text, so 1.10.0 counts as older than 1.9.0. Pre-releases have the same problem: 2.0.0-beta.10 sorts before 2.0.0-beta.2, and pre-release tags that contain a hyphen (2.0.0-rc-1 vs 2.0.0-rc-2) compare as equal. Follow semantic versioning: compare major, minor and patch as numbers; a version without a pre-release is newer than one with it; pre-release identifiers are compared dot by dot, numeric ones as numbers, numeric before alphanumeric, and a shorter list of identifiers comes first when the rest are equal.",
+  "touches": [
+    "src/semver.ts"
+  ]
+}

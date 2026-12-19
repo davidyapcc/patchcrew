@@ -1,0 +1,9 @@
+{
+  "id": "013-query-string",
+  "title": "Query strings lose repeated keys, plus signs and values with =",
+  "issue": "Our query string helpers break real URLs. parseQuery(\"tag=a&tag=b\") keeps only the last tag; a key that appears more than once should give an array of its values in order. A \"+\" should decode to a space, as browsers send form data (q=hello+world is \"hello world\"). A value containing \"=\" is cut off: token=abc=def should give \"abc=def\". A key with no \"=\" gets the value \"\". stringifyQuery() doesn't encode anything, so \"a&b\" or spaces corrupt the result, and arrays come out as tag=a,b; it should percent-encode keys and values (encodeURIComponent), repeat the key for each array item, and skip undefined values. stringifyQuery(parseQuery(x)) must give back an equivalent query.",
+  "touches": [
+    "src/parse.ts",
+    "src/stringify.ts"
+  ]
+}

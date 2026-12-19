@@ -1,0 +1,8 @@
+{
+  "id": "009-retry-backoff",
+  "title": "Retries wait twice as long as configured, and jitter overshoots",
+  "issue": "Our HTTP client's retry delays are off. backoffDelay(1, { baseMs: 100, maxMs: 10000 }) returns 200, but the first retry should wait baseMs (100), the second 200, the third 400, and so on, capped at maxMs. jitteredDelay is meant to be \"equal jitter\": a delay between half of backoffDelay and backoffDelay itself, but it can return up to one and a half times backoffDelay. Attempt numbers start at 1; an attempt below 1 or a fractional one should throw a RangeError.",
+  "touches": [
+    "src/backoff.ts"
+  ]
+}

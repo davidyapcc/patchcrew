@@ -1,0 +1,9 @@
+{
+  "id": "011-markdown-table",
+  "title": "Markdown tables break on long cells, missing cells and pipes",
+  "issue": "The report exporter's toMarkdownTable() produces broken tables. Columns are only as wide as their header, so a cell longer than its header pushes the rest of the row out of line; every column must be as wide as its widest cell (header included, at least 3). A row with fewer cells than headers prints \"undefined\"; missing cells should be empty. escapeCell() only escapes the first \"|\" in a cell, and a newline inside a cell ends the row; escape every \"|\" as \"\\|\" and turn each line break (\\n or \\r\\n) into <br>.",
+  "touches": [
+    "src/escape.ts",
+    "src/table.ts"
+  ]
+}

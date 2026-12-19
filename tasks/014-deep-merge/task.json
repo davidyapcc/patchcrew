@@ -1,0 +1,8 @@
+{
+  "id": "014-deep-merge",
+  "title": "Config merge turns arrays into objects and lets __proto__ through",
+  "issue": "deepMerge() combines default settings with user settings, and it has two bugs. Arrays are merged index by index as if they were objects: merging { tags: [\"a\", \"b\", \"c\"] } with { tags: [\"z\"] } gives tags = { 0: \"z\", 1: \"b\", 2: \"c\" }. An array in the source should replace the target's value (as a copy). And user settings come from JSON, so a source like {\"__proto__\": {\"admin\": true}} changes the prototype of the result, which then reports admin === true. Keys named __proto__, constructor and prototype must be skipped at every level. Plain objects still merge recursively, and neither input may be changed.",
+  "touches": [
+    "src/merge.ts"
+  ]
+}

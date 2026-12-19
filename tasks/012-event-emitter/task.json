@@ -1,0 +1,8 @@
+{
+  "id": "012-event-emitter",
+  "title": "A once() listener makes the next listener miss the event",
+  "issue": "In our event emitter, when a listener registered with once() fires, the listener registered right after it is skipped for that event. emit() should call every listener that was registered when the event was emitted, in order, and return how many it called. Also, removing a once() listener with off(event, listener) before it fires does nothing: it still fires later. off() must work for once() listeners too.",
+  "touches": [
+    "src/emitter.ts"
+  ]
+}

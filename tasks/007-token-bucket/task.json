@@ -1,0 +1,8 @@
+{
+  "id": "007-token-bucket",
+  "title": "Rate limiter never refills under steady traffic, and bursts after idling",
+  "issue": "Our API rate limiter (TokenBucket) misbehaves in two ways. (1) When requests arrive more often than once a second, the bucket never refills: with a capacity of 5 and 1 token per second, a client calling every 500 ms is blocked forever once the bucket is empty. Refill must be continuous, so two calls 500 ms apart add one token in total. (2) After a long idle period the bucket holds far more than its capacity, so a client can burst thousands of requests. The bucket must never hold more than `capacity` tokens.",
+  "touches": [
+    "src/bucket.ts"
+  ]
+}

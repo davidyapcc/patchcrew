@@ -1,0 +1,9 @@
+{
+  "id": "008-pagination",
+  "title": "Page 1 shows the second page, and the last page links to a next page",
+  "issue": "The list endpoints page through results with paginate() and pageLinks(). Pages are numbered from 1, but paginate(items, 1, 10) returns items 11-20 instead of 1-10. An empty list reports totalPages 0, but it should be 1 page (with no items). Asking for page 0, a page past the last one, or a page that is not a whole number should throw a RangeError instead of returning an empty page. In pageLinks(), the last page still gets a `next` link: pageLinks(3, 3) should have next null.",
+  "touches": [
+    "src/links.ts",
+    "src/paginate.ts"
+  ]
+}
