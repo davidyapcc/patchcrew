@@ -24,12 +24,14 @@ export interface AnthropicModelOptions {
   readonly model?: string;
   readonly effort?: Effort;
   readonly client?: AnthropicMessagesClient;
+  /** The SDK's own retries. Set 0 when a resilient wrapper does the retrying. Default 2. */
+  readonly maxRetries?: number;
 }
 
 export function createAnthropicModel(options: AnthropicModelOptions = {}): ChatModel {
   const model = options.model ?? DEFAULT_ANTHROPIC_MODEL;
   const effort = options.effort ?? "medium";
-  const client = options.client ?? new Anthropic();
+  const client = options.client ?? new Anthropic({ maxRetries: options.maxRetries ?? 2 });
   return {
     id: `anthropic:${model}`,
     async complete(request: ModelRequest): Promise<ModelTurn> {
@@ -46,8 +48,9 @@ export function createAnthropicModel(options: AnthropicModelOptions = {}): ChatM
           cache_control: { type: "ephemeral" },
         });
       } catch (error) {
-        if (error instanceof Anthropic.APIError && typeof error.status === "number") {
-          throw new ModelHttpError("Anthropic", error.status, error.message);
+        // A connection error is an APIError with no status: report it as 0 so it can be retried.
+        if (error instanceof Anthropic.APIError) {
+          throw new ModelHttpError("Anthropic", error.status ?? 0, error.message);
         }
         throw error;
       }

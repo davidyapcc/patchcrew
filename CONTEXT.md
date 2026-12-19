@@ -16,6 +16,10 @@
 - **Lease:** a worker's time-limited claim on a step, renewed by heartbeat. A step whose lease expired can be claimed again (a new attempt), and the old worker can no longer commit it.
 - **Attempt:** one claim of a step. A step fails the run after `max_attempts`.
 - **Artifact:** shared state of a run, keyed `plan`, `review`, `patch:src/...` or `test:test/...`, each with a version. A write names the version it read; a stale one is refused.
+- **Spend record:** the cost of one model call, keyed by (step, attempt, turn). The run's cost is the sum of its spend records, so a dead worker's calls still count.
+- **File request:** a coder asking for `src/` files nobody owns (`request_files`). When every coder of the round is done, any request sends the round back to the planner.
+- **Re-plan:** a planner step in the next round, given the coders' requests and the current plan. It writes a new plan version; changes already made are kept. Counts toward `max_rounds`.
+- **Fallback model:** a second model a step moves to when the first keeps failing or refuses the key. The step stays on it; each turn is priced by the model that answered.
 - **Event:** one line of the run's append-only log (step created, claimed, retried, completed; run finished).
 - **Orchestrator:** plain code, not a model. Assigns steps, holds leases, retries and resumes runs through Postgres.
 - **Scripted model:** a deterministic stand-in for a real model. `oracle` applies the reference fix through the tools; `idle` changes nothing.

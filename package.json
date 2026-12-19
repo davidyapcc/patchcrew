@@ -21,6 +21,7 @@
     "test:coverage": "vitest run --coverage",
     "db:migrate": "node --env-file-if-exists=.env src/entry/migrate.ts",
     "bench": "node --env-file-if-exists=.env src/entry/bench.ts",
+    "worker": "node --env-file-if-exists=.env src/entry/worker.ts",
     "check": "pnpm lint && pnpm typecheck && pnpm test"
   },
   "packageManager": "pnpm@12.15.0",

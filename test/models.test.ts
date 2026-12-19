@@ -108,6 +108,22 @@ describe("Anthropic adapter", () => {
     await expect(broken.complete(request)).rejects.toThrow("boom");
   });
 
+  it("reports a connection error as status 0, so it can be retried", async () => {
+    const offline = createAnthropicModel({
+      client: {
+        messages: {
+          create: vi.fn(async () =>
+            Promise.reject(new Anthropic.APIConnectionError({ message: "connection reset" })),
+          ),
+        },
+      },
+    });
+    await expect(offline.complete(request)).rejects.toMatchObject({
+      name: "ModelHttpError",
+      status: 0,
+    });
+  });
+
   it("builds a real SDK client when none is given", () => {
     expect(createAnthropicModel({ model: "claude-sonnet-5-5" }).id).toBe(
       "anthropic:claude-sonnet-5-5",
@@ -194,6 +210,14 @@ describe("Ollama adapter", () => {
     );
     const turn = await createOllamaModel({ fetchFn }).complete(request);
     expect(turn.toolCalls.map((c) => c.input)).toEqual([{ __invalid_json: "{oops" }, {}]);
+  });
+
+  it("reports an unreachable server as status 0, so it can be retried", async () => {
+    const fetchFn = vi.fn(async () => Promise.reject(new TypeError("fetch failed")));
+    await expect(createOllamaModel({ fetchFn }).complete(request)).rejects.toMatchObject({
+      name: "ModelHttpError",
+      status: 0,
+    });
   });
 
   it("throws ModelHttpError on a non-2xx reply", async () => {

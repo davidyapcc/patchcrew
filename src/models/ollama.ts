@@ -65,23 +65,29 @@ export function createOllamaModel(options: OllamaModelOptions = {}): ChatModel {
   return {
     id: `ollama:${model}`,
     async complete(request: ModelRequest): Promise<ModelTurn> {
-      const response = await fetchFn(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          max_tokens: request.maxTokens,
-          messages: toChatMessages(request.system, request.messages),
-          tools: request.tools.map((tool) => ({
-            type: "function",
-            function: {
-              name: tool.name,
-              description: tool.description ?? "",
-              parameters: tool.input_schema,
-            },
-          })),
-        }),
-      });
+      let response: Response;
+      try {
+        response = await fetchFn(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            max_tokens: request.maxTokens,
+            messages: toChatMessages(request.system, request.messages),
+            tools: request.tools.map((tool) => ({
+              type: "function",
+              function: {
+                name: tool.name,
+                description: tool.description ?? "",
+                parameters: tool.input_schema,
+              },
+            })),
+          }),
+        });
+      } catch (error) {
+        // No response at all (server down, connection reset): status 0, so it can be retried.
+        throw new ModelHttpError("Ollama", 0, (error as Error).message);
+      }
       if (!response.ok) {
         throw new ModelHttpError("Ollama", response.status, await response.text());
       }

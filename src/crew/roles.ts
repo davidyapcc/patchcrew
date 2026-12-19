@@ -2,7 +2,13 @@
 // agent loop with the role's own tools and rules, and return the output and artifact writes for
 // the orchestrator to commit. Roles never talk to each other directly; they share artifacts.
 import * as z from "zod";
-import { type Budget, DEFAULT_BUDGET, type LoopResult, runAgentLoop } from "../agents/loop.ts";
+import {
+  type Budget,
+  DEFAULT_BUDGET,
+  type LoopResult,
+  runAgentLoop,
+  type TurnRecord,
+} from "../agents/loop.ts";
 import {
   defineTool,
   executeTool,
@@ -39,14 +45,17 @@ export type Plan = z.infer<typeof planSchema>;
 export const reviewSchema = z.strictObject({ approve: z.boolean(), feedback: z.string() });
 export type Review = z.infer<typeof reviewSchema>;
 
+export const fileRequestSchema = z.strictObject({
+  files: z.array(z.string()).min(1).max(5),
+  reason: z.string().min(1),
+});
+export type FileRequest = z.infer<typeof fileRequestSchema>;
+
 /** A step that produced no usable result; the attempt fails and the orchestrator may retry it. */
 export class StepError extends Error {
-  readonly costUsd: number;
-
-  constructor(message: string, costUsd: number) {
+  constructor(message: string) {
     super(message);
     this.name = "StepError";
-    this.costUsd = costUsd;
   }
 }
 
@@ -58,6 +67,8 @@ export interface StepContext {
   readonly model: ChatModel;
   readonly budget: Budget;
   readonly runTests?: (dir: string) => Promise<TestRunResult>;
+  /** After every model call: the orchestrator records spend and may stop the step. */
+  readonly onTurn?: (record: TurnRecord) => Promise<void>;
 }
 
 /** Problems with a plan for this repo, or an empty list when it is usable. */
@@ -144,18 +155,66 @@ const submitReviewTool = defineTool({
   run: async (review: Review) => ({ content: "Review recorded.", isError: false, final: review }),
 });
 
+const requestFilesTool = defineTool({
+  definition: {
+    name: "request_files",
+    description:
+      "Ask for src/ files you don't own but must change to do your part. This ends your turn: your changes so far are kept, and the planner re-plans so the files get an owner. Use it instead of finish.",
+    input_schema: {
+      type: "object",
+      properties: {
+        files: { type: "array", items: { type: "string" } },
+        reason: { type: "string" },
+      },
+      required: ["files", "reason"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+  schema: fileRequestSchema,
+  run: async (request: FileRequest, context: ToolContext) => {
+    const repoFiles = await context.workspace.listFiles();
+    const owned = new Set(context.ownedFiles ?? []);
+    const problems: string[] = [];
+    const files: string[] = [];
+    for (const raw of request.files) {
+      let file: string;
+      try {
+        file = safeRelativePath(raw);
+      } catch (error) {
+        problems.push((error as Error).message);
+        continue;
+      }
+      if (owned.has(file)) problems.push(`You already own ${file}; edit it directly.`);
+      else if (!file.startsWith("src/") || !repoFiles.includes(file)) {
+        problems.push(`No such file under src/: ${file}`);
+      } else files.push(file);
+    }
+    if (problems.length > 0) {
+      return { content: `Request rejected:\n- ${problems.join("\n- ")}`, isError: true };
+    }
+    return {
+      content: "Request recorded. The planner will re-plan.",
+      isError: false,
+      final: { request: { files, reason: request.reason } },
+    };
+  },
+});
+
 const ROLE_TOOLS: Record<Role, readonly ToolSpec[]> = {
   planner: [listFilesTool, readFileTool, submitPlanTool],
-  coder: [listFilesTool, readFileTool, writeFileTool, runTestsTool, finishTool],
+  coder: [listFilesTool, readFileTool, writeFileTool, runTestsTool, requestFilesTool, finishTool],
   tester: [listFilesTool, readFileTool, writeFileTool, runTestsTool, finishTool],
   reviewer: [listFilesTool, readFileTool, submitReviewTool],
 };
 
 export const ROLE_SYSTEM: Record<Role, string> = {
   planner: `You are the planner in a small crew fixing a bug in a TypeScript repository (src/ for code, test/ for node:test tests).
-Read the bug report and the relevant files, then call submit_plan. Each subtask is done by its own coder, in parallel, and may only edit the files it owns, so give every file one owner. Split the work only when the fix touches several files that can be changed independently; otherwise submit a single subtask. Instructions should say what is wrong and what correct behaviour looks like.`,
+Read the bug report and the relevant files, then call submit_plan. Each subtask is done by its own coder, in parallel, and may only edit the files it owns, so give every file one owner. Split the work only when the fix touches several files that can be changed independently; otherwise submit a single subtask. Instructions should say what is wrong and what correct behaviour looks like.
+If coders asked for files they did not own, you are re-planning: give each requested file an owner, keeping the rest of the plan where it still fits.`,
   coder: `You are a coder in a small crew fixing a bug in a TypeScript repository (src/ for code, test/ for node:test tests).
-Change only the files you own; other coders own the rest and work at the same time. Make the smallest change that does your part, keep existing exports and behaviour the bug report does not mention, run the tests, then call finish. Tests for files you don't own may fail until the other coders finish.`,
+Change only the files you own; other coders own the rest and work at the same time. Make the smallest change that does your part, keep existing exports and behaviour the bug report does not mention, run the tests, then call finish. Tests for files you don't own may fail until the other coders finish.
+If your part needs a src/ file that nobody owns, call request_files instead of finish. Don't request a file another coder owns: they are changing it.`,
   tester: `You are the tester in a small crew fixing a bug in a TypeScript repository (src/ for code, test/ for node:test tests).
 The coders have changed the source. Add one regression test file under test/ (for example test/regression.test.ts) that checks the behaviour from the bug report: it must fail on the original bug and pass once the bug is fixed. Import from "../src/<file>.ts" and use node:test with node:assert/strict. Do not change src/. Run the tests, then call finish.`,
   reviewer: `You are the reviewer in a small crew fixing a bug in a TypeScript repository.
@@ -199,15 +258,31 @@ function loopStats(loop: LoopResult) {
     turns: loop.turns,
     toolCalls: loop.toolCalls,
     usage: loop.usage,
+    costUsd: loop.costUsd,
   };
 }
 
 function prompt(ctx: StepContext): string {
   const parts = [`Bug report:\n${ctx.task.issue}`];
   const input = ctx.step.input as { files?: string[]; instructions?: string; feedback?: string };
+  if (ctx.step.role === "planner") {
+    const replan = ctx.step.input as { requests?: (FileRequest & { subtask: number })[] };
+    const current = ctx.artifacts.get("plan");
+    if (replan.requests && current) {
+      parts.push(`Current plan:\n${JSON.stringify(current.value, null, 2)}`);
+      const lines = replan.requests.map(
+        (r) => `- Subtask ${r.subtask + 1} needs ${r.files.join(", ")}: ${r.reason}`,
+      );
+      parts.push(`Coders asked for files they don't own:\n${lines.join("\n")}`);
+      const changed = Object.keys(patchFrom(ctx.artifacts));
+      if (changed.length > 0) parts.push(`Already changed (kept): ${changed.join(", ")}`);
+    }
+  }
   if (ctx.step.role === "coder") {
+    const others = (ctx.step.input as { others?: string[] }).others ?? [];
     parts.push(`Your part of the plan:\n${input.instructions ?? ""}`);
     parts.push(`Files you own: ${(input.files ?? []).join(", ")}`);
+    parts.push(`Files other coders own: ${others.length > 0 ? others.join(", ") : "none"}`);
     if (input.feedback) parts.push(`The reviewer sent the last attempt back:\n${input.feedback}`);
   }
   if (ctx.step.role === "tester" || ctx.step.role === "reviewer") {
@@ -244,7 +319,7 @@ export async function executeStep(ctx: StepContext): Promise<StepCompletion> {
     const owned = new Set((ctx.step.input as { files?: string[] }).files ?? []);
     const writeRule = (file: string): string | null => {
       if (role === "coder" && !owned.has(file)) {
-        return `You own only ${[...owned].join(", ")}. Leave ${file} to its owner; if the fix needs it, say so in your finish summary.`;
+        return `You own only ${[...owned].join(", ")}. Leave ${file} to its owner; if nobody owns it and your part needs it, call request_files.`;
       }
       if (role === "tester" && !(file.startsWith("test/") && file.endsWith(".test.ts"))) {
         return `The tester may only add or change test files (test/*.test.ts), not ${file}.`;
@@ -254,6 +329,7 @@ export async function executeStep(ctx: StepContext): Promise<StepCompletion> {
     const toolContext: ToolContext = {
       workspace,
       writeRule,
+      ownedFiles: [...owned],
       ...(ctx.runTests ? { runTests: ctx.runTests } : {}),
     };
     const tools = ROLE_TOOLS[role];
@@ -265,25 +341,22 @@ export async function executeStep(ctx: StepContext): Promise<StepCompletion> {
       execute: (call) => executeTool(call, toolContext, tools),
       budget: ctx.budget,
       nudge: NUDGE[role],
+      ...(ctx.onTurn ? { onTurn: ctx.onTurn } : {}),
     });
     if (loop.stopReason === "model_error") {
-      throw new StepError(
-        `${role} model call failed: ${loop.error ?? "unknown error"}`,
-        loop.costUsd,
-      );
+      throw new StepError(`${role} model call failed: ${loop.error ?? "unknown error"}`);
     }
     const stats = loopStats(loop);
 
     switch (role) {
       case "planner": {
         if (loop.final === undefined) {
-          throw new StepError(`planner stopped (${loop.stopReason}) without a plan`, loop.costUsd);
+          throw new StepError(`planner stopped (${loop.stopReason}) without a plan`);
         }
         const plan = loop.final as Plan;
         return {
           output: { plan, ...stats },
           writes: [{ key: "plan", value: plan, expectedVersion: versionOf(ctx.artifacts, "plan") }],
-          costUsd: loop.costUsd,
         };
       }
       case "coder": {
@@ -293,11 +366,15 @@ export async function executeStep(ctx: StepContext): Promise<StepCompletion> {
           value: { content },
           expectedVersion: versionOf(ctx.artifacts, `patch:${file}`),
         }));
-        const summary = (loop.final as { summary?: string } | undefined)?.summary ?? "";
+        const final = loop.final as { summary?: string; request?: FileRequest } | undefined;
         return {
-          output: { changed: Object.keys(diff), summary, ...stats },
+          output: {
+            changed: Object.keys(diff),
+            summary: final?.summary ?? "",
+            ...(final?.request ? { request: final.request } : {}),
+            ...stats,
+          },
           writes,
-          costUsd: loop.costUsd,
         };
       }
       case "tester": {
@@ -318,15 +395,11 @@ export async function executeStep(ctx: StepContext): Promise<StepCompletion> {
         return {
           output: { testRun, testFiles: Object.keys(diff), ...stats },
           writes,
-          costUsd: loop.costUsd,
         };
       }
       case "reviewer": {
         if (loop.final === undefined) {
-          throw new StepError(
-            `reviewer stopped (${loop.stopReason}) without a decision`,
-            loop.costUsd,
-          );
+          throw new StepError(`reviewer stopped (${loop.stopReason}) without a decision`);
         }
         const review = loop.final as Review;
         return {
@@ -338,7 +411,6 @@ export async function executeStep(ctx: StepContext): Promise<StepCompletion> {
               expectedVersion: versionOf(ctx.artifacts, "review"),
             },
           ],
-          costUsd: loop.costUsd,
         };
       }
     }

@@ -43,6 +43,8 @@ export interface ModelTurn {
   readonly toolCalls: readonly ToolCall[];
   readonly stopReason: StopReason;
   readonly usage: Usage;
+  /** The model that answered, when it differs from the ChatModel's id (a fallback). Priced by it. */
+  readonly model?: string;
 }
 
 export interface ModelRequest {
@@ -58,7 +60,10 @@ export interface ChatModel {
   complete(request: ModelRequest): Promise<ModelTurn>;
 }
 
-/** An HTTP error from a provider, keeping the status so callers can tell outages from bugs. */
+/**
+ * An HTTP error from a provider, keeping the status so callers can tell outages from bugs.
+ * Status 0 means the request never got a response (connection refused, reset, DNS).
+ */
 export class ModelHttpError extends Error {
   readonly status: number;
 

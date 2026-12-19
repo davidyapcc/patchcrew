@@ -4,7 +4,7 @@ A multi-agent crew that fixes bugs in small TypeScript repos: a **planner** spli
 
 The point is not the bug fixing. It is the parts multi-agent systems usually skip: shared state that two agents cannot corrupt, conflicts that are caught rather than merged silently, and runs that recover when a worker dies or a model call fails. Each of these is a guarantee with a test that fails if it breaks.
 
-> **Status: day 2 of 5.** The crew runs end to end on the scripted model: planner, parallel coders, tester and reviewer, coordinated through Postgres. Conflict handling, the chaos test and live model runs land next (see [Roadmap](#roadmap)).
+> **Status: day 3 of 5.** The crew runs end to end and recovers: a worker process killed mid-step is resumed by another, model outages retry and fall back, and a coder that needs a file it does not own gets a re-plan. Live model runs and more tasks land next (see [Roadmap](#roadmap)).
 
 ## Guarantees
 
@@ -20,12 +20,15 @@ The point is not the bug fixing. It is the parts multi-agent systems usually ski
 | Shared state: a write based on a stale version is refused and rolls back the whole step, so two agents cannot overwrite each other | `test/crew.test.ts` | Done |
 | Leases are fenced: a worker whose lease expired cannot commit, heartbeat or fail the step another worker now holds | `test/crew.test.ts` | Done |
 | A step that fails is retried up to its attempt limit, then fails the run; its spend still counts | `test/crew.test.ts` | Done |
-| The crew stops inside its budget: no new step starts once the run has spent its USD budget, and each step gets only what is left | `test/crew.test.ts` | Done |
+| The crew stops inside its budget: no new step starts once the run has spent its USD budget, each step gets only what is left, and a step stops at the model call that crosses it | `test/crew.test.ts`, `test/recovery.test.ts` | Done |
 | Each role can only do its job: coders write only the files the plan gave them, the tester only test files, and the planner and reviewer write nothing | `test/roles.test.ts` | Done |
 | The event log is append-only: Postgres refuses updates and deletes | `test/crew.test.ts` | Done |
-| Conflict resolution: a coder that needs a file it does not own asks for it, and the overlap goes back to the planner | | Day 3 |
-| Failure recovery: a worker killed mid-step is resumed by another after its lease expires, with no repeated side effects | | Day 3 |
-| Failure recovery: model errors retry with backoff, then fall back or stop inside the budget | | Day 3 |
+| Conflict resolution: a coder that needs a file nobody owns asks for it; the round goes back to the planner, which gives the file an owner (a new plan version) and keeps the work done so far | `test/recovery.test.ts`, CI `scripted-replan` gate | Done |
+| Failure recovery: a worker **process** killed mid-step (SIGKILL) is resumed by another after its lease expires; every step commits once and the fix is written once | `test/recovery.test.ts` (chaos test) | Done |
+| Spend is recorded per model call, keyed by (step, attempt, turn): a killed worker's spend still counts against the budget, and a repeated write adds nothing | `test/recovery.test.ts` | Done |
+| A completion repeated after a lost acknowledgement is recognised and applied once | `test/recovery.test.ts` | Done |
+| A step whose lease was taken over stops at its next model call instead of paying for work it cannot commit | `test/recovery.test.ts` | Done |
+| Model errors: outages (no response, 408, 409, 429, 5xx) retry with exponential backoff and jitter; a refused key or exhausted retries move to a fallback model for the rest of the step; request bugs (400) never retry; every retry and fallback is in the event log | `test/resilient.test.ts`, `test/recovery.test.ts` | Done |
 
 ## How it works
 
@@ -50,7 +53,8 @@ task (bug report + repo)
 - **Models:** one interface (`src/models/types.ts`) with adapters for Claude (official Anthropic SDK), Ollama (local, free) and a scripted model that CI uses so every check is deterministic and costs nothing.
 - **Agent loop:** `src/agents/loop.ts` sends the model's tool calls to the tools, returns all results in one message, and stops on finish, budget, no progress or a provider error.
 - **Orchestrator:** `src/crew/orchestrator.ts` is plain code. Workers claim steps from Postgres (`src/crew/store.ts`) with `FOR UPDATE SKIP LOCKED` and a lease they renew; finishing a step, writing its artifacts and creating the next steps is one transaction. See [ADR 0004](docs/adr/0004-steps-leases-and-versioned-artifacts.md).
-- **Roles:** `src/crew/roles.ts` gives each role its own prompt and tools. The planner's plan is checked in code (paths exist, one owner per file) before it is accepted; the orchestrator, not the tester, runs the tests.
+- **Roles:** `src/crew/roles.ts` gives each role its own prompt and tools. The planner's plan is checked in code (paths exist, one owner per file) before it is accepted; the orchestrator, not the tester, runs the tests. A coder that needs a file nobody owns calls `request_files`, which sends the round back to the planner.
+- **Recovery:** spend is written per model call, completions are idempotent, and `src/models/resilient.ts` retries and falls back. Workers can run as separate processes (`pnpm worker`); kill one and another picks up its step when the lease expires. See [ADR 0005](docs/adr/0005-recovery.md).
 - **Sandbox:** `src/sandbox/runner.ts` runs `node --test` with Node's permission model and, on Linux, inside `unshare -rn`. See [ADR 0002](docs/adr/0002-sandbox-isolation.md).
 - **Benchmark:** `tasks/` holds small repos with a seeded bug, a bug report, hidden tests and a reference fix. See [ADR 0003](docs/adr/0003-benchmark-design.md).
 
@@ -64,7 +68,9 @@ pnpm check                                    # lint, types, tests (database tes
 pnpm bench --provider scripted-oracle         # offline: applies each reference fix through the tools
 pnpm bench --mode crew --provider scripted-oracle      # same, through the crew (needs DATABASE_URL)
 pnpm bench --provider anthropic --max-total-usd 0.5   # live, needs ANTHROPIC_API_KEY
-pnpm bench --mode crew --provider anthropic --max-total-usd 0.5
+pnpm bench --mode crew --provider anthropic --max-total-usd 0.5 \
+  --fallback-provider ollama --fallback-model qwen3:14b   # optional fallback when Claude fails
+pnpm worker --provider anthropic                      # an extra worker process (needs DATABASE_URL)
 pnpm bench --provider ollama --model qwen3:14b        # local, free
 ```
 
@@ -84,7 +90,7 @@ CI never calls a paid model. Live runs default to Claude Haiku 5.5 (USD 0.10 / 0
 
 1. **Done:** scaffold, sandbox, 5 benchmark tasks, model adapters, single-agent baseline, CI with Postgres.
 2. **Done:** Orchestrator and shared state: runs, steps and events in Postgres; leases with `FOR UPDATE SKIP LOCKED`; versioned writes; planner, coder, tester and reviewer end to end.
-3. Recovery and conflicts: chaos test that kills a worker, idempotency keys, retry and fallback on model errors, file ownership and re-planning.
+3. **Done:** Recovery and conflicts: chaos test that kills a worker, idempotency keys, retry and fallback on model errors, file ownership and re-planning.
 4. Live models and eval gate: 10 more tasks, Claude Haiku 5.5 crew vs single agent (pass rate, rounds, tokens, USD), Ollama run.
 5. Tracing (OpenTelemetry), results write-up, and A2A agent cards if time allows.
 
