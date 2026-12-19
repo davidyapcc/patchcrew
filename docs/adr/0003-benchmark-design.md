@@ -16,5 +16,5 @@ The crew must be compared with a single agent honestly. Public benchmarks are la
 
 ## Consequences
 
-- Results are small-sample (5 tasks now, 15 by day 4): report counts, not percentages with false precision, and rerun live models more than once before claiming a difference.
+- Results are small-sample (15 tasks): report counts, not percentages with false precision, and rerun live models more than once before claiming a difference.
 - If the crew loses to the single agent, the README says so, with the cost of each.
