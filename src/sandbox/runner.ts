@@ -2,7 +2,7 @@
 // processes and, where the OS allows it, no network. Model-written code runs here, so the runner
 // never passes the parent's environment (API keys stay out) and caps the output it keeps.
 import { spawn, spawnSync } from "node:child_process";
-import { copyFile, readdir } from "node:fs/promises";
+import { copyFile, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -81,10 +81,12 @@ export async function runTests(dir: string, options: RunTestsOptions = {}): Prom
   }
 
   await copyFile(GUARD_SOURCE, path.join(dir, GUARD_FILE));
+  // --permission matches real paths only; macOS tmpdir is a symlink (/var -> /private/var).
+  const realDir = await realpath(dir);
   const nodeArgs = [
     "--permission",
-    `--allow-fs-read=${dir}`,
-    `--allow-fs-write=${dir}`,
+    `--allow-fs-read=${realDir}`,
+    `--allow-fs-write=${realDir}`,
     "--import",
     `./${GUARD_FILE}`,
     "--test",

@@ -1,0 +1,10 @@
+{
+  "id": "015-cart-total",
+  "title": "Cart totals charge tax before the discount and round the wrong way",
+  "issue": "Checkout totals are wrong in three places. (1) cartTotal() works out tax on the full subtotal and then takes the discount off; the discount must come first and tax (SST, 6%) is charged on the discounted amount. (2) applyDiscount() leaves fractional cents for percentage codes (SAVE10 on 1999 cents gives 1799.1); the discount amount must be rounded to the nearest cent (199.9 -> 200, so 1799). A fixed-amount code (FIVEOFF, 500 cents) can take a small cart below zero; the discounted amount can't go below 0. (3) taxCents() rounds down; tax must be rounded to the nearest cent, halves up (6% of 1075 is 64.5 -> 65). Example: one item at 1999 cents with SAVE10 is 1799 + 108 tax = 1907.",
+  "touches": [
+    "src/cart.ts",
+    "src/discount.ts",
+    "src/tax.ts"
+  ]
+}

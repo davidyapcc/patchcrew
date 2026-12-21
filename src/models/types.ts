@@ -34,6 +34,11 @@ export function addUsage(a: Usage, b: Usage): Usage {
   };
 }
 
+/** Every input token the model read, cached or not (Anthropic reports cached input separately). */
+export function totalInputTokens(usage: Usage): number {
+  return usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+}
+
 export type StopReason = "end_turn" | "tool_use" | "max_tokens" | "refusal" | "other";
 
 export interface ModelTurn {
