@@ -9,6 +9,7 @@ import { addUsage, ZERO_USAGE } from "../models/types.ts";
 import type { TestRunResult } from "../sandbox/runner.ts";
 import type { Patch } from "../sandbox/workspace.ts";
 import type { Task } from "../tasks/tasks.ts";
+import { ATTR, contextFromTraceParent, currentTraceParent, inSpan } from "../telemetry/tracing.ts";
 import {
   DEFAULT_ROLE_BUDGET,
   executeStep,
@@ -157,8 +158,37 @@ export async function processStep(
   claimed: ClaimedStep,
   leaseMs: number = options.leaseMs ?? DEFAULT_LEASE_MS,
 ): Promise<StepOutcome> {
+  const run = await getRun(options.pool, claimed.runId);
+  // The step joins the run's trace, even when this worker is another process.
+  return inSpan(
+    `crew.step ${claimed.role}`,
+    {
+      [ATTR.runId]: run.id,
+      [ATTR.taskId]: run.taskId,
+      [ATTR.stepId]: claimed.id,
+      [ATTR.role]: claimed.role,
+      [ATTR.round]: claimed.round,
+      [ATTR.subtask]: claimed.subtask,
+      [ATTR.attempt]: claimed.attempt,
+      [ATTR.workerId]: claimed.workerId,
+      "patchcrew.step.reclaimed": claimed.reclaimed,
+    },
+    async (span) => {
+      const outcome = await runStep(options, claimed, leaseMs, run);
+      span.setAttribute(ATTR.outcome, outcome);
+      return outcome;
+    },
+    contextFromTraceParent(run.traceParent),
+  );
+}
+
+async function runStep(
+  options: WorkerOptions,
+  claimed: ClaimedStep,
+  leaseMs: number,
+  run: RunRow,
+): Promise<StepOutcome> {
   const { pool } = options;
-  const run = await getRun(pool, claimed.runId);
   const remaining = run.budgetUsd - run.costUsd;
   if (remaining <= 0) {
     await stopRun(pool, claimed, "out_of_budget", `spent ${run.costUsd} of ${run.budgetUsd} USD`);
@@ -253,12 +283,26 @@ export interface CrewResult {
 }
 
 /** Runs the crew on one task until the run ends: approved, rejected, out of budget or failed. */
-export async function runCrew(task: Task, options: CrewOptions): Promise<CrewResult> {
+export function runCrew(task: Task, options: CrewOptions): Promise<CrewResult> {
+  return inSpan("crew.run", { [ATTR.taskId]: task.id }, async (span) => {
+    const result = await crewRun(task, options);
+    span.setAttributes({
+      [ATTR.runId]: result.run.id,
+      [ATTR.outcome]: result.run.status,
+      [ATTR.costUsd]: result.run.costUsd,
+      "patchcrew.rounds": result.rounds,
+    });
+    return result;
+  });
+}
+
+async function crewRun(task: Task, options: CrewOptions): Promise<CrewResult> {
   const created = await createRun(options.pool, {
     taskId: task.id,
     model: options.modelFor("coder", task).id,
     budgetUsd: options.budgetUsd,
     maxRounds: options.maxRounds ?? 3,
+    traceParent: currentTraceParent(),
   });
   const tasks = new Map([[task.id, task]]);
   const deadline = Date.now() + (options.timeoutMs ?? 30 * 60_000);

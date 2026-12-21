@@ -16,6 +16,8 @@ export interface RunRow {
   readonly budgetUsd: number;
   readonly costUsd: number;
   readonly maxRounds: number;
+  /** W3C traceparent of the span that created the run, if it was traced. */
+  readonly traceParent: string | null;
 }
 
 export interface StepRow {
@@ -100,6 +102,7 @@ function mapRun(row: Record<string, unknown>): RunRow {
     budgetUsd: toNumber(row.budget_usd),
     costUsd: toNumber(row.cost_usd),
     maxRounds: row.max_rounds as number,
+    traceParent: (row.trace_parent as string | null) ?? null,
   };
 }
 
@@ -194,15 +197,22 @@ export interface CreateRunOptions {
   readonly model: string;
   readonly budgetUsd: number;
   readonly maxRounds: number;
+  readonly traceParent?: string | undefined;
 }
 
 /** Creates a crew run with its first step: the planner. */
 export async function createRun(pool: pg.Pool, options: CreateRunOptions): Promise<RunRow> {
   return withTransaction(pool, async (tx) => {
     const { rows } = await tx.client.query(
-      `insert into runs (task_id, mode, model, budget_usd, max_rounds)
-       values ($1, 'crew', $2, $3, $4) returning *`,
-      [options.taskId, options.model, options.budgetUsd, options.maxRounds],
+      `insert into runs (task_id, mode, model, budget_usd, max_rounds, trace_parent)
+       values ($1, 'crew', $2, $3, $4, $5) returning *`,
+      [
+        options.taskId,
+        options.model,
+        options.budgetUsd,
+        options.maxRounds,
+        options.traceParent ?? null,
+      ],
     );
     const run = mapRun(rows[0]);
     await tx.event(run.id, null, "run_created", { taskId: run.taskId, model: run.model });

@@ -25,6 +25,7 @@ const run: RunRow = {
   budgetUsd: 1,
   costUsd: 0,
   maxRounds: 3,
+  traceParent: null,
 };
 
 function context(

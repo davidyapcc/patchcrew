@@ -9,9 +9,11 @@ import {
   ModelHttpError,
   type ToolCall,
   type ToolDefinition,
+  totalInputTokens,
   type Usage,
   ZERO_USAGE,
 } from "../models/types.ts";
+import { ATTR, inSpan, providerOf } from "../telemetry/tracing.ts";
 import type { ToolOutcome } from "./tools.ts";
 
 export interface Budget {
@@ -61,6 +63,8 @@ export interface LoopOptions {
    * throws to stop a step whose lease is gone or whose run is over budget; the error propagates.
    */
   readonly onTurn?: (record: TurnRecord) => Promise<void>;
+  /** Names the agent in traces (the crew role, or "single"). */
+  readonly agentName?: string;
 }
 
 export const DEFAULT_NUDGE = "Use the tools to make progress. Call finish when the fix is done.";
@@ -68,7 +72,30 @@ export const DEFAULT_NUDGE = "Use the tools to make progress. Call finish when t
 /** Replies in a row with no tool call before the loop gives up. */
 const MAX_IDLE_REPLIES = 2;
 
-export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
+export function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
+  const agent = options.agentName ?? "agent";
+  return inSpan(
+    `invoke_agent ${agent}`,
+    {
+      [ATTR.operation]: "invoke_agent",
+      [ATTR.agentName]: agent,
+      [ATTR.provider]: providerOf(options.model.id),
+      [ATTR.requestModel]: options.model.id,
+    },
+    async (span) => {
+      const result = await loop(options);
+      span.setAttributes({
+        [ATTR.outcome]: result.stopReason,
+        [ATTR.costUsd]: result.costUsd,
+        "patchcrew.turns": result.turns,
+        "patchcrew.tool_calls": result.toolCalls,
+      });
+      return result;
+    },
+  );
+}
+
+async function loop(options: LoopOptions): Promise<LoopResult> {
   const budget = options.budget ?? DEFAULT_BUDGET;
   const messages: MessageParam[] = [{ role: "user", content: options.prompt }];
   let usage = ZERO_USAGE;
@@ -90,12 +117,30 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     if (spent >= budget.maxUsd) return result("budget");
     let turn: Awaited<ReturnType<ChatModel["complete"]>>;
     try {
-      turn = await options.model.complete({
-        system: options.system,
-        tools: options.tools,
-        messages,
-        maxTokens: budget.maxTokensPerTurn,
-      });
+      turn = await inSpan(
+        `chat ${options.model.id}`,
+        {
+          [ATTR.operation]: "chat",
+          [ATTR.provider]: providerOf(options.model.id),
+          [ATTR.requestModel]: options.model.id,
+        },
+        async (span) => {
+          const answer = await options.model.complete({
+            system: options.system,
+            tools: options.tools,
+            messages,
+            maxTokens: budget.maxTokensPerTurn,
+          });
+          const model = answer.model ?? options.model.id;
+          span.setAttributes({
+            [ATTR.responseModel]: model,
+            [ATTR.inputTokens]: totalInputTokens(answer.usage),
+            [ATTR.outputTokens]: answer.usage.outputTokens,
+            [ATTR.costUsd]: costUsd(model, answer.usage),
+          });
+          return answer;
+        },
+      );
     } catch (error) {
       if (error instanceof ModelHttpError) return result("model_error", { error: error.message });
       throw error;
@@ -128,7 +173,19 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     let finished = false;
     for (const call of turn.toolCalls) {
       toolCalls++;
-      const outcome = await options.execute(call);
+      const outcome = await inSpan(
+        `execute_tool ${call.name}`,
+        {
+          [ATTR.operation]: "execute_tool",
+          [ATTR.toolName]: call.name,
+          [ATTR.toolCallId]: call.id,
+        },
+        async (span) => {
+          const done = await options.execute(call);
+          if (done.isError) span.setAttribute("error.type", "tool_error");
+          return done;
+        },
+      );
       results.push({
         type: "tool_result",
         tool_use_id: call.id,

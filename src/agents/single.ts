@@ -31,6 +31,7 @@ export async function runSingleAgent(
   try {
     const loop = await runAgentLoop({
       model,
+      agentName: "single",
       system: SINGLE_AGENT_SYSTEM,
       prompt: `Bug report:\n${task.issue}`,
       tools: TOOL_DEFINITIONS,

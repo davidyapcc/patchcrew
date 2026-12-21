@@ -7,6 +7,7 @@ import { type ChatModel, totalInputTokens, type Usage } from "../models/types.ts
 import type { NetworkIsolation } from "../sandbox/runner.ts";
 import type { Patch } from "../sandbox/workspace.ts";
 import { gradePatch, type Task } from "../tasks/tasks.ts";
+import { ATTR, inSpan } from "../telemetry/tracing.ts";
 
 export type AgentMode = "single" | "crew";
 
@@ -110,19 +111,15 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
       stoppedEarly = true;
       break;
     }
-    const started = Date.now();
-    const { patch, ...outcome } = await options.runAgent(task);
-    const grade = await gradePatch(task, patch);
-    const result: TaskResult = {
-      ...outcome,
-      taskId: task.id,
-      repeat,
-      solved: grade.solved,
-      durationMs: Date.now() - started,
-      gradingTests: { passed: grade.tests.passed, failed: grade.tests.failed },
-      filesChanged: Object.keys(patch).sort(),
-      isolation: grade.tests.isolation,
-    };
+    const result = await inSpan(
+      "bench.task",
+      { [ATTR.taskId]: task.id, "patchcrew.mode": options.mode, "patchcrew.repeat": repeat },
+      async (span) => {
+        const done = await runOne(options, task, repeat);
+        span.setAttributes({ "patchcrew.solved": done.solved, [ATTR.costUsd]: done.costUsd });
+        return done;
+      },
+    );
     results.push(result);
     spent += result.costUsd;
     options.onResult?.(result);
@@ -137,6 +134,22 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
     repeats,
     costUsd: spent,
     stoppedEarly,
+  };
+}
+
+async function runOne(options: BenchmarkOptions, task: Task, repeat: number): Promise<TaskResult> {
+  const started = Date.now();
+  const { patch, ...outcome } = await options.runAgent(task);
+  const grade = await gradePatch(task, patch);
+  return {
+    ...outcome,
+    taskId: task.id,
+    repeat,
+    solved: grade.solved,
+    durationMs: Date.now() - started,
+    gradingTests: { passed: grade.tests.passed, failed: grade.tests.failed },
+    filesChanged: Object.keys(patch).sort(),
+    isolation: grade.tests.isolation,
   };
 }
 
