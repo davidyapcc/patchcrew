@@ -23,11 +23,18 @@
     "bench": "node --env-file-if-exists=.env src/entry/bench.ts",
     "worker": "node --env-file-if-exists=.env src/entry/worker.ts",
     "bench:live": "node --env-file-if-exists=.env src/entry/bench.ts --mode both --provider anthropic --model claude-haiku-5-5 --repeats 3 --max-usd-per-task 0.10 --max-total-usd 3",
+    "bench:live:hard": "node --env-file-if-exists=.env src/entry/bench.ts --mode both --provider anthropic --model claude-haiku-5-5 --tasks 016,017,018,019 --repeats 3 --max-usd-per-task 0.10 --max-total-usd 1",
     "check": "pnpm lint && pnpm typecheck && pnpm test"
   },
   "packageManager": "pnpm@12.15.0",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/context-async-hooks": "3.2.0",
+    "@opentelemetry/core": "3.2.0",
+    "@opentelemetry/exporter-trace-otlp-http": "0.303.0",
+    "@opentelemetry/resources": "3.2.0",
+    "@opentelemetry/sdk-trace": "3.2.0",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },

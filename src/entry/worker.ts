@@ -11,6 +11,7 @@ import { getRun, ROLES, type Role } from "../crew/store.ts";
 import { loadMigrations, migrate } from "../db/migrate.ts";
 import { DEFAULT_RETRY } from "../models/resilient.ts";
 import { loadTasks } from "../tasks/tasks.ts";
+import { setupTracingFromEnv } from "../telemetry/setup.ts";
 import { crewModelFor, fallbackModel, SCRIPTED_PROVIDERS } from "./providers.ts";
 
 const { values } = parseArgs({
@@ -77,6 +78,7 @@ process.on("SIGTERM", () => {
 });
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const tracing = setupTracingFromEnv("patchcrew-worker");
 try {
   while (!stopping) {
     const outcome = await workOnce({
@@ -95,4 +97,5 @@ try {
   }
 } finally {
   await pool.end();
+  await tracing.shutdown();
 }

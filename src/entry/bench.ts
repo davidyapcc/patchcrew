@@ -20,6 +20,7 @@ import {
 import { loadMigrations, migrate } from "../db/migrate.ts";
 import { DEFAULT_RETRY } from "../models/resilient.ts";
 import { loadTasks, type Task } from "../tasks/tasks.ts";
+import { setupTracingFromEnv } from "../telemetry/setup.ts";
 import { crewModelFor, fallbackModel, SCRIPTED_PROVIDERS, singleModelFor } from "./providers.ts";
 
 const { values } = parseArgs({
@@ -126,6 +127,8 @@ function gate(report: BenchmarkReport): void {
 
 const capPerMode = Number(values["max-total-usd"]) / modes.length;
 const reports: BenchmarkReport[] = [];
+// Spans go to OTEL_EXPORTER_OTLP_ENDPOINT when it is set (see README); otherwise tracing is off.
+const tracing = setupTracingFromEnv("patchcrew-bench");
 try {
   await mkdir(values.out, { recursive: true });
   for (const mode of modes) {
@@ -166,4 +169,5 @@ try {
   }
 } finally {
   await pool?.end();
+  await tracing.shutdown();
 }

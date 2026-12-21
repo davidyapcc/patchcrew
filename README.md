@@ -4,7 +4,7 @@ A multi-agent crew that fixes bugs in small TypeScript repos: a **planner** spli
 
 The point is not the bug fixing. It is the parts multi-agent systems usually skip: shared state that two agents cannot corrupt, conflicts that are caught rather than merged silently, and runs that recover when a worker dies or a model call fails. Each of these is a guarantee with a test that fails if it breaks.
 
-> **Status: day 4 of 5.** The crew runs end to end and recovers from killed workers, model outages and file conflicts. The benchmark has 15 tasks, and one command compares the crew with a single agent. **First live result:** on Claude Haiku 5.5 the crew matches the single agent's pass rate at about 4x the cost (see [Results](#results)).
+> **Status: day 5 of 5.** The crew runs end to end, recovers from killed workers, model outages and file conflicts, and is traced with OpenTelemetry across worker processes. The benchmark has 19 tasks, and one command compares the crew with a single agent. **Live result:** on Claude Haiku 5.5 the crew never beats the single agent; it costs 4 to 5 times as much for the same or a lower pass rate (see [Results](#results)).
 
 ## Guarantees
 
@@ -29,6 +29,8 @@ The point is not the bug fixing. It is the parts multi-agent systems usually ski
 | A completion repeated after a lost acknowledgement is recognised and applied once | `test/recovery.test.ts` | Done |
 | A step whose lease was taken over stops at its next model call instead of paying for work it cannot commit | `test/recovery.test.ts` | Done |
 | Model errors: outages (no response, 408, 409, 429, 5xx) retry with exponential backoff and jitter; a refused key or exhausted retries move to a fallback model for the rest of the step; request bugs (400) never retry; every retry and fallback is in the event log | `test/resilient.test.ts`, `test/recovery.test.ts` | Done |
+| One trace per run: every step joins the run's trace, including a step claimed by a worker with no active span (as in another process), because the run stores its W3C `traceparent` in Postgres | `test/tracing.test.ts` | Done |
+| Spans carry no prompts, issue text or file contents: only ids, roles, model names, token counts, cost and outcomes | `test/tracing.test.ts` | Done |
 
 ## How it works
 
@@ -55,8 +57,9 @@ task (bug report + repo)
 - **Orchestrator:** `src/crew/orchestrator.ts` is plain code. Workers claim steps from Postgres (`src/crew/store.ts`) with `FOR UPDATE SKIP LOCKED` and a lease they renew; finishing a step, writing its artifacts and creating the next steps is one transaction. See [ADR 0004](docs/adr/0004-steps-leases-and-versioned-artifacts.md).
 - **Roles:** `src/crew/roles.ts` gives each role its own prompt and tools. The planner's plan is checked in code (paths exist, one owner per file) before it is accepted; the orchestrator, not the tester, runs the tests. A coder that needs a file nobody owns calls `request_files`, which sends the round back to the planner.
 - **Recovery:** spend is written per model call, completions are idempotent, and `src/models/resilient.ts` retries and falls back. Workers can run as separate processes (`pnpm worker`); kill one and another picks up its step when the lease expires. See [ADR 0005](docs/adr/0005-recovery.md).
+- **Tracing:** `src/telemetry/` emits OpenTelemetry spans named after the GenAI semantic conventions: `crew.run`, then `crew.step {role}` for each step, `invoke_agent {role}` for its agent loop, `chat {model}` for each model call (tokens, cost, retry and fallback events) and `execute_tool {name}` for each tool call. Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. See [ADR 0007](docs/adr/0007-tracing.md).
 - **Sandbox:** `src/sandbox/runner.ts` runs `node --test` with Node's permission model and, on Linux, inside `unshare -rn`. See [ADR 0002](docs/adr/0002-sandbox-isolation.md).
-- **Benchmark:** `tasks/` holds 15 small repos with a seeded bug, a bug report, hidden tests and a reference fix. In 7 of them the fix spans two or three files, which is where splitting work between coders could pay off. `--mode both` runs the single agent and the crew on the same tasks and writes a side-by-side comparison, split by one-file and multi-file fixes. See [ADR 0003](docs/adr/0003-benchmark-design.md) and [ADR 0006](docs/adr/0006-crew-vs-single-comparison.md).
+- **Benchmark:** `tasks/` holds 19 small repos with a seeded bug, a bug report, hidden tests and a reference fix. In 11 of them the fix spans two to four files, which is where splitting work between coders could pay off. Tasks 016 to 019 are harder: the report describes symptoms rather than files, the repo has files that need no change, and the fix touches three or four files. `--mode both` runs the single agent and the crew on the same tasks and writes a side-by-side comparison, split by one-file and multi-file fixes. See [ADR 0003](docs/adr/0003-benchmark-design.md) and [ADR 0006](docs/adr/0006-crew-vs-single-comparison.md).
 
 ## Run it
 
@@ -74,6 +77,15 @@ pnpm bench --mode crew --provider anthropic --max-total-usd 0.5 \
 pnpm worker --provider anthropic                      # an extra worker process (needs DATABASE_URL)
 pnpm bench --mode both --provider ollama --model qwen3:14b   # local, free
 pnpm bench:live                                       # the live comparison: Claude Haiku 5.5, 3 runs a task, USD 3 cap
+pnpm bench:live:hard                                  # the same on the four harder tasks only, USD 1 cap
+```
+
+To see traces, start a local Jaeger and point the exporter at it:
+
+```bash
+docker run --rm -p 16686:16686 -p 4318:4318 jaegertracing/jaeger:latest
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm bench --mode crew --provider scripted-oracle --tasks 015
+# open http://localhost:16686 and search for service patchcrew-bench
 ```
 
 Reports go to `results/` as JSON and Markdown. For the database:
@@ -86,7 +98,7 @@ cp .env.example .env   # then pnpm db:migrate
 
 ## Results
 
-Offline (scripted models, every CI run): the oracle solves 15/15 as a single agent and as a crew, the under-planning crew solves 15/15 through re-plans, and the idle agents solve 0/15.
+Offline (scripted models, every CI run): the oracle solves 19/19 as a single agent and as a crew, the under-planning crew solves 19/19 through re-plans, and the idle agents solve 0/19.
 
 Live (`pnpm bench:live`, Claude Haiku 5.5, 15 tasks x 3 runs per mode, 2026-12-21):
 
@@ -100,6 +112,17 @@ Live (`pnpm bench:live`, Claude Haiku 5.5, 15 tasks x 3 runs per mode, 2026-12-2
 - **Haiku 5.5 is near the ceiling here**, so these tasks cannot show where a crew helps. Harder tasks, a weaker model or tighter budgets are the next test. With 3 runs a task, one miss either way is noise.
 - Tokens in counts cache reads and writes; most input is cached.
 
+Live, harder tasks only (`pnpm bench:live:hard`, Claude Haiku 5.5, tasks 016 to 019 x 3 runs per mode, 2026-12-21):
+
+| Mode | Solved | USD | USD per solved | Median turns | Median seconds | Tokens in / out |
+| --- | --- | --- | --- | --- | --- | --- |
+| single agent | 12/12 (100%) | 0.021 | 0.0017 | 5 | 13.0 | 174K / 28K |
+| crew | 11/12 (92%) | 0.097 | 0.0088 | 20 | 41.9 | 782K / 115K |
+
+- **The harder tasks did not change the answer.** The single agent solved all 12; the crew solved 11 at about 5x the cost per solved task. [ADR 0008](docs/adr/0008-reading-the-first-live-result.md) set the bar in advance (the crew needed at least 3 more solves); it missed by 4.
+- **The crew's miss is a cost failure mode worth knowing.** On `016-log-report` (4 files) one crew run was rejected by the reviewer three rounds in a row: 45 turns and USD 0.032, a third of the crew's spend on these tasks, and no fix. The single agent's three runs of the same task cost USD 0.006 together.
+- **Symptom-only bug reports were not hard for Haiku 5.5.** Hiding the files to change and adding files that need none did not cost the single agent a single miss. The next test is a weaker model, not more of these tasks.
+
 ## Cost
 
 CI never calls a paid model. Live runs default to Claude Haiku 5.5 (USD 0.10 / 0.50 per million input / output tokens), with a per-task cap (`--max-usd-per-task`, default 0.10) and a total cap (`--max-total-usd`, default 1, split evenly between modes with `--mode both`). The crew gets the same per-task budget as the single agent. `pnpm bench:live` caps the whole run at USD 3. Set a spend limit on the API key as well.
@@ -110,7 +133,7 @@ CI never calls a paid model. Live runs default to Claude Haiku 5.5 (USD 0.10 / 0
 2. **Done:** Orchestrator and shared state: runs, steps and events in Postgres; leases with `FOR UPDATE SKIP LOCKED`; versioned writes; planner, coder, tester and reviewer end to end.
 3. **Done:** Recovery and conflicts: chaos test that kills a worker, idempotency keys, retry and fallback on model errors, file ownership and re-planning.
 4. **Done, except the Ollama run:** 10 more tasks, Claude Haiku 5.5 crew vs single agent (pass rate, rounds, tokens, USD), Ollama run.
-5. Tracing (OpenTelemetry), results write-up, and A2A agent cards if time allows.
+5. **Done, except A2A:** OpenTelemetry tracing across worker processes, 4 harder multi-file tasks, results write-up. A2A agent cards were cut for time.
 
 ## Decisions
 

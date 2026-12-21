@@ -1,0 +1,10 @@
+{
+  "id": "019-memo-cache",
+  "title": "Memoised lookups return other callers' results, cache failures and outlive their TTL",
+  "issue": "Our memoised API client misbehaves. (1) getProduct(\"p1\", \"MYR\") followed by getProduct(\"p1\", \"USD\") returns the MYR price for both; calls with different arguments must never share a cached result. (2) When a fetch fails, every later call for the same arguments gets the same rejection until the entry expires. A failed call must not be cached: the next call tries again. Two calls made while the first is still pending should still share it. (3) Entries are served one millisecond too long: with ttlMs 1000, an entry stored at t=0 must be gone at t=1000 (the TtlCache test with a fake clock shows it).",
+  "touches": [
+    "src/keys.ts",
+    "src/memo.ts",
+    "src/ttl-cache.ts"
+  ]
+}

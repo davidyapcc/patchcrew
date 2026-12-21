@@ -2,6 +2,7 @@
 // so transient errors are retried with exponential backoff and jitter, and when the primary keeps
 // failing (or rejects the key) the call moves to a fallback model for the rest of the conversation.
 // Request bugs (400, 404, 413) are never retried: they would fail the same way again.
+import { spanEvent } from "../telemetry/tracing.ts";
 import { type ChatModel, ModelHttpError, type ModelRequest, type ModelTurn } from "./types.ts";
 
 export interface RetryPolicy {
@@ -77,6 +78,7 @@ export function createResilientModel(options: ResilientModelOptions): ChatModel 
           if (isRetryable(error.status) && retry < policy.retries) {
             retry++;
             const delayMs = backoffMs(policy, retry, random);
+            spanEvent("model_retry", { model: current.id, status: error.status, retry, delayMs });
             await options.onEvent?.({
               kind: "model_retry",
               model: current.id,
@@ -89,6 +91,11 @@ export function createResilientModel(options: ResilientModelOptions): ChatModel 
           }
           const fallback = options.fallback;
           if (fallback && current !== fallback && isFallbackable(error.status)) {
+            spanEvent("model_fallback", {
+              from: current.id,
+              to: fallback.id,
+              status: error.status,
+            });
             await options.onEvent?.({
               kind: "model_fallback",
               from: current.id,

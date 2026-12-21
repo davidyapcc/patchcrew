@@ -335,6 +335,7 @@ export async function executeStep(ctx: StepContext): Promise<StepCompletion> {
     const tools = ROLE_TOOLS[role];
     const loop = await runAgentLoop({
       model: ctx.model,
+      agentName: role,
       system: ROLE_SYSTEM[role],
       prompt: prompt(ctx),
       tools: tools.map((t) => t.definition),
