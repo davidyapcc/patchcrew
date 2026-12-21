@@ -4,7 +4,7 @@ A multi-agent crew that fixes bugs in small TypeScript repos: a **planner** spli
 
 The point is not the bug fixing. It is the parts multi-agent systems usually skip: shared state that two agents cannot corrupt, conflicts that are caught rather than merged silently, and runs that recover when a worker dies or a model call fails. Each of these is a guarantee with a test that fails if it breaks.
 
-> **Status: day 4 of 5.** The crew runs end to end and recovers from killed workers, model outages and file conflicts. The benchmark has 15 tasks, and one command compares the crew with a single agent. **No live model results yet:** the first Claude Haiku 5.5 run is pending (see [Results](#results)).
+> **Status: day 4 of 5.** The crew runs end to end and recovers from killed workers, model outages and file conflicts. The benchmark has 15 tasks, and one command compares the crew with a single agent. **First live result:** on Claude Haiku 5.5 the crew matches the single agent's pass rate at about 4x the cost (see [Results](#results)).
 
 ## Guarantees
 
@@ -88,7 +88,17 @@ cp .env.example .env   # then pnpm db:migrate
 
 Offline (scripted models, every CI run): the oracle solves 15/15 as a single agent and as a crew, the under-planning crew solves 15/15 through re-plans, and the idle agents solve 0/15.
 
-Live: **not run yet.** `pnpm bench:live` runs the single agent and the crew on Claude Haiku 5.5, three times a task, and writes `results/*-comparison-*.md`. The numbers will go here as measured, including if the crew loses.
+Live (`pnpm bench:live`, Claude Haiku 5.5, 15 tasks x 3 runs per mode, 2026-12-21):
+
+| Mode | Solved | USD | USD per solved | Median turns | Median seconds | Tokens in / out |
+| --- | --- | --- | --- | --- | --- | --- |
+| single agent | 44/45 (98%) | 0.043 | 0.0010 | 4 | 9.5 | 349K / 57K |
+| crew | 44/45 (98%) | 0.190 | 0.0043 | 11 | 30.5 | 1.32M / 219K |
+
+- **The crew loses on this benchmark.** Same pass rate, about 4.4x the cost per solved task and 3x the time. On fixes that touch several files it also ties: 20/21 each.
+- **The only miss in each mode is `015-cart-total`**, the three-file fix: the single agent once, the crew once (rejected by the reviewer after 3 rounds).
+- **Haiku 5.5 is near the ceiling here**, so these tasks cannot show where a crew helps. Harder tasks, a weaker model or tighter budgets are the next test. With 3 runs a task, one miss either way is noise.
+- Tokens in counts cache reads and writes; most input is cached.
 
 ## Cost
 
@@ -99,7 +109,7 @@ CI never calls a paid model. Live runs default to Claude Haiku 5.5 (USD 0.10 / 0
 1. **Done:** scaffold, sandbox, 5 benchmark tasks, model adapters, single-agent baseline, CI with Postgres.
 2. **Done:** Orchestrator and shared state: runs, steps and events in Postgres; leases with `FOR UPDATE SKIP LOCKED`; versioned writes; planner, coder, tester and reviewer end to end.
 3. **Done:** Recovery and conflicts: chaos test that kills a worker, idempotency keys, retry and fallback on model errors, file ownership and re-planning.
-4. **Done, except the live run:** 10 more tasks, Claude Haiku 5.5 crew vs single agent (pass rate, rounds, tokens, USD), Ollama run.
+4. **Done, except the Ollama run:** 10 more tasks, Claude Haiku 5.5 crew vs single agent (pass rate, rounds, tokens, USD), Ollama run.
 5. Tracing (OpenTelemetry), results write-up, and A2A agent cards if time allows.
 
 ## Decisions
