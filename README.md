@@ -4,7 +4,7 @@ A multi-agent crew that fixes bugs in small TypeScript repos: a **planner** spli
 
 The point is not the bug fixing. It is the parts multi-agent systems usually skip: shared state that two agents cannot corrupt, conflicts that are caught rather than merged silently, and runs that recover when a worker dies or a model call fails. Each of these is a guarantee with a test that fails if it breaks.
 
-> **Status: day 5 of 5.** The crew runs end to end, recovers from killed workers, model outages and file conflicts, and is traced with OpenTelemetry across worker processes. The benchmark has 19 tasks, and one command compares the crew with a single agent. **First live result:** on Claude Haiku 5.5 the crew matches the single agent's pass rate at about 4x the cost (see [Results](#results)).
+> **Status: day 5 of 5.** The crew runs end to end, recovers from killed workers, model outages and file conflicts, and is traced with OpenTelemetry across worker processes. The benchmark has 19 tasks, and one command compares the crew with a single agent. **Live result:** on Claude Haiku 5.5 the crew never beats the single agent; it costs 4 to 5 times as much for the same or a lower pass rate (see [Results](#results)).
 
 ## Guarantees
 
@@ -111,7 +111,17 @@ Live (`pnpm bench:live`, Claude Haiku 5.5, 15 tasks x 3 runs per mode, 2026-12-2
 - **The only miss in each mode is `015-cart-total`**, the three-file fix: the single agent once, the crew once (rejected by the reviewer after 3 rounds).
 - **Haiku 5.5 is near the ceiling here**, so these tasks cannot show where a crew helps. Harder tasks, a weaker model or tighter budgets are the next test. With 3 runs a task, one miss either way is noise.
 - Tokens in counts cache reads and writes; most input is cached.
-- This run predates tasks 016 to 019. `pnpm bench:live:hard` runs the comparison on them; [ADR 0008](docs/adr/0008-reading-the-first-live-result.md) says what result would change the conclusion.
+
+Live, harder tasks only (`pnpm bench:live:hard`, Claude Haiku 5.5, tasks 016 to 019 x 3 runs per mode, 2026-12-21):
+
+| Mode | Solved | USD | USD per solved | Median turns | Median seconds | Tokens in / out |
+| --- | --- | --- | --- | --- | --- | --- |
+| single agent | 12/12 (100%) | 0.021 | 0.0017 | 5 | 13.0 | 174K / 28K |
+| crew | 11/12 (92%) | 0.097 | 0.0088 | 20 | 41.9 | 782K / 115K |
+
+- **The harder tasks did not change the answer.** The single agent solved all 12; the crew solved 11 at about 5x the cost per solved task. [ADR 0008](docs/adr/0008-reading-the-first-live-result.md) set the bar in advance (the crew needed at least 3 more solves); it missed by 4.
+- **The crew's miss is a cost failure mode worth knowing.** On `016-log-report` (4 files) one crew run was rejected by the reviewer three rounds in a row: 45 turns and USD 0.032, a third of the crew's spend on these tasks, and no fix. The single agent's three runs of the same task cost USD 0.006 together.
+- **Symptom-only bug reports were not hard for Haiku 5.5.** Hiding the files to change and adding files that need none did not cost the single agent a single miss. The next test is a weaker model, not more of these tasks.
 
 ## Cost
 
