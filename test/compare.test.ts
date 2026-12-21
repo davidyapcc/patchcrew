@@ -70,6 +70,15 @@ describe("crew vs single comparison", () => {
     expect(summarise([]).passRate).toBe(0);
   });
 
+  it("counts cached input in tokens in, as Anthropic reports most input as cache reads and writes", () => {
+    const cached: TaskResult = {
+      ...result("a", true, 0.01, 4),
+      usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 300, cacheWriteTokens: 90 },
+    };
+    expect(summarise([cached])).toMatchObject({ tokensIn: 400, tokensOut: 5 });
+    expect(formatReportMarkdown(report("single", [cached]))).toContain("| 400/5 |");
+  });
+
   it("splits tasks by how many files their fix touches", () => {
     const single = report("single", [
       result("001-slugify", true, 0.01, 5),

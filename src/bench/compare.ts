@@ -1,6 +1,7 @@
 // Puts a single-agent report and a crew report for the same tasks and model side by side: overall,
 // split by tasks whose fix touches one file or several (where a crew should help, if anywhere),
 // and per task. The numbers are what they are; the write-up says what they mean.
+import { totalInputTokens } from "../models/types.ts";
 import type { Task } from "../tasks/tasks.ts";
 import type { BenchmarkReport, TaskResult } from "./run.ts";
 
@@ -29,7 +30,7 @@ export function summarise(results: readonly TaskResult[]): ModeSummary {
     usdPerSolved: solved === 0 ? null : costUsd / solved,
     medianTurns: median(results.map((r) => r.turns)),
     medianSeconds: median(results.map((r) => r.durationMs / 1000)),
-    tokensIn: results.reduce((sum, r) => sum + r.usage.inputTokens, 0),
+    tokensIn: results.reduce((sum, r) => sum + totalInputTokens(r.usage), 0),
     tokensOut: results.reduce((sum, r) => sum + r.usage.outputTokens, 0),
   };
 }

@@ -3,7 +3,7 @@
 import type { Budget } from "../agents/loop.ts";
 import { runSingleAgent } from "../agents/single.ts";
 import { type CrewOptions, runCrew } from "../crew/orchestrator.ts";
-import type { ChatModel, Usage } from "../models/types.ts";
+import { type ChatModel, totalInputTokens, type Usage } from "../models/types.ts";
 import type { NetworkIsolation } from "../sandbox/runner.ts";
 import type { Patch } from "../sandbox/workspace.ts";
 import { gradePatch, type Task } from "../tasks/tasks.ts";
@@ -153,7 +153,7 @@ export function formatReportMarkdown(report: BenchmarkReport): string {
   ];
   for (const r of report.results) {
     lines.push(
-      `| ${r.taskId} |${many ? ` ${r.repeat} |` : ""} ${r.solved ? "yes" : "no"} | ${r.stopReason} |${crew ? ` ${r.rounds ?? 0} |` : ""} ${r.turns} | ${r.toolCalls} | ${r.gradingTests.passed}/${r.gradingTests.passed + r.gradingTests.failed} | ${r.usage.inputTokens}/${r.usage.outputTokens} | ${r.costUsd.toFixed(4)} | ${(r.durationMs / 1000).toFixed(1)} |`,
+      `| ${r.taskId} |${many ? ` ${r.repeat} |` : ""} ${r.solved ? "yes" : "no"} | ${r.stopReason} |${crew ? ` ${r.rounds ?? 0} |` : ""} ${r.turns} | ${r.toolCalls} | ${r.gradingTests.passed}/${r.gradingTests.passed + r.gradingTests.failed} | ${totalInputTokens(r.usage)}/${r.usage.outputTokens} | ${r.costUsd.toFixed(4)} | ${(r.durationMs / 1000).toFixed(1)} |`,
     );
   }
   return `${lines.join("\n")}\n`;
