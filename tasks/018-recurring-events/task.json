@@ -1,0 +1,10 @@
+{
+  "id": "018-recurring-events",
+  "title": "Weekly series lose their first week, moved dates show twice, and range edges go missing",
+  "issue": "Users report three calendar bugs. (1) A weekly series starting Monday 2026-12-07 on Mondays and Wednesdays has nothing until 2026-12-14; the first week is lost. Its `until` date should be included too: with until 2026-12-16 the series ends on Wednesday the 16th, which it currently leaves out. (2) When one occurrence is moved (2026-12-09 to 2026-12-10), it shows on both days, and the moved date appears at the end of the list instead of in date order. (3) Asking for occurrences between two dates misses an occurrence on the first day of the range; both ends of the range are inclusive. Dates are ISO strings (YYYY-MM-DD), weekdays are 0 = Sunday to 6 = Saturday.",
+  "touches": [
+    "src/calendar.ts",
+    "src/exceptions.ts",
+    "src/recurrence.ts"
+  ]
+}

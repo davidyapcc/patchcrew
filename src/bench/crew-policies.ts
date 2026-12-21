@@ -1,7 +1,9 @@
 // Scripted crew roles for the offline benchmark and tests. The oracle crew applies each reference
-// fix through the real roles: the planner gives every touched file its own coder, coders write the
-// reference content for the files they own, and the reviewer approves only a passing test run.
+// fix through the real roles: the planner spreads the touched files over at most MAX_SUBTASKS coders,
+// coders write the reference content for the files they own, and the reviewer approves only a
+// passing test run.
 // A coder that needs a touched file nobody owns asks for it, so a short plan is re-planned.
+import { MAX_SUBTASKS } from "../crew/roles.ts";
 import type { Role } from "../crew/store.ts";
 import {
   createScriptedModel,
@@ -38,6 +40,16 @@ export function othersFiles(request: ModelRequest): string[] {
 export const isReplan = (request: ModelRequest) =>
   /^Coders asked for files they don't own:/m.test(promptOf(request));
 
+/** Files dealt round-robin into at most `groups` non-empty groups. */
+export function spread(files: readonly string[], groups: number): string[][] {
+  const result: string[][] = [];
+  files.forEach((file, i) => {
+    const group = i % groups;
+    result[group] = [...(result[group] ?? []), file];
+  });
+  return result;
+}
+
 export function oraclePlanner(task: Task): ScriptedPolicy {
   return at([
     { toolCalls: [{ name: "list_files", input: {} }] },
@@ -46,7 +58,10 @@ export function oraclePlanner(task: Task): ScriptedPolicy {
         {
           name: "submit_plan",
           input: {
-            subtasks: task.touches.map((file) => ({ files: [file], instructions: `Fix ${file}.` })),
+            subtasks: spread(task.touches, MAX_SUBTASKS).map((files) => ({
+              files,
+              instructions: `Fix ${files.join(", ")}.`,
+            })),
           },
         },
       ],

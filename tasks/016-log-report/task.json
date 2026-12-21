@@ -1,0 +1,11 @@
+{
+  "id": "016-log-report",
+  "title": "The log report drops lines, cuts messages short and miscounts per minute",
+  "issue": "Ops say the log report can't be trusted. Running it with minLevel \"error\" still lists WARN lines. Every message is cut after its first word: \"db timeout after 30s\" comes out as \"db\". A line logged at exactly the `since` time is left out, though `since` is meant to be inclusive. And the per-minute counts merge lines from different days that share a clock time (03:04 on 20 and 21 December land in one bucket of 2); buckets should be one per UTC minute, keyed \"YYYY-MM-DDTHH:MM\". Levels in the log files are upper case (DEBUG, INFO, WARN, ERROR); the report options use lower case.",
+  "touches": [
+    "src/filter.ts",
+    "src/levels.ts",
+    "src/parse.ts",
+    "src/summary.ts"
+  ]
+}

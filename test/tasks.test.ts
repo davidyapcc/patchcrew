@@ -7,8 +7,8 @@ import { makeRepo } from "./helpers.ts";
 const tasks = await loadTasks();
 
 describe("benchmark tasks are valid", () => {
-  it("has at least fifteen tasks with unique ids", () => {
-    expect(tasks.length).toBeGreaterThanOrEqual(15);
+  it("has at least nineteen tasks with unique ids", () => {
+    expect(tasks.length).toBeGreaterThanOrEqual(19);
     expect(new Set(tasks.map((t) => t.id)).size).toBe(tasks.length);
   });
 

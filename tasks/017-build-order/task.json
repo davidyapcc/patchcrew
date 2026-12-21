@@ -1,0 +1,10 @@
+{
+  "id": "017-build-order",
+  "title": "Build order is backwards, common manifests fail to load, and self-dependencies slip through",
+  "issue": "The monorepo build tool is broken in three ways. (1) buildOrder() returns packages before the packages they depend on: for \"app: core\" and \"core:\" it gives [app, core], but core has to build first. When two packages are independent, keep them in the order the manifest lists them. (2) Manifests written the usual way don't load: \"app: core, utils\" fails with UnknownPackageError for \" utils\", and a package with no dependencies written as \"core:\" fails too. (3) A package that lists itself (\"core: core\") is built as if nothing were wrong; it must fail with CycleError like any other cycle, and the error's path should be [core, core].",
+  "touches": [
+    "src/cycles.ts",
+    "src/graph.ts",
+    "src/manifest.ts"
+  ]
+}

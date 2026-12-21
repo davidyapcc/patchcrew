@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BUDGET } from "../src/agents/loop.ts";
-import { ORACLE_CREW, promptOf } from "../src/bench/crew-policies.ts";
+import { ORACLE_CREW, promptOf, spread } from "../src/bench/crew-policies.ts";
 import {
   checkPlan,
   executeStep,
@@ -65,6 +65,13 @@ const calls =
   (_r, turn) => ({
     toolCalls: steps[Math.min(turn, steps.length - 1)] ?? [],
   });
+
+describe("spread", () => {
+  it("deals files round-robin into at most the given number of groups", () => {
+    expect(spread(["a", "b", "c", "d"], 3)).toEqual([["a", "d"], ["b"], ["c"]]);
+    expect(spread(["a"], 3)).toEqual([["a"]]);
+  });
+});
 
 describe("checkPlan", () => {
   const files = ["src/merge.ts", "src/overlap.ts", "test/ranges.test.ts"];

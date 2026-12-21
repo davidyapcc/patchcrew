@@ -23,3 +23,6 @@
 - **Event:** one line of the run's append-only log (step created, claimed, retried, completed; run finished).
 - **Orchestrator:** plain code, not a model. Assigns steps, holds leases, retries and resumes runs through Postgres.
 - **Scripted model:** a deterministic stand-in for a real model. `oracle` applies the reference fix through the tools; `idle` changes nothing.
+- **Trace:** every span of one run, linked by one trace id. The run stores its `traceparent` so steps claimed by any worker process join it.
+- **Span:** one timed unit of work in a trace: the run, a step, an agent loop, a model call or a tool call. Spans carry ids, counts, cost and outcomes, never content.
+- **Harder tasks:** 016 to 019. The report describes symptoms rather than files, and the fix touches three or four files among some that need no change.
