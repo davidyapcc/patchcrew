@@ -1,3 +1,4 @@
+import { symlink } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { findTestFiles, netnsAvailable, parseTapSummary, runTests } from "../src/sandbox/runner.ts";
 import { makeRepo, testFile } from "./helpers.ts";
@@ -12,6 +13,15 @@ describe("runTests", () => {
     });
     const result = await runTests(dir);
     expect(result).toMatchObject({ status: "passed", passed: 1, failed: 0 });
+  });
+
+  it("runs a repo reached through a symlink (macOS tmpdir is /var -> /private/var)", async () => {
+    const dir = await makeRepo({
+      "test/a.test.ts": testFile(`test("ok", () => {});`),
+    });
+    const link = `${dir}-link`;
+    await symlink(dir, link);
+    expect(await runTests(link)).toMatchObject({ status: "passed", passed: 1 });
   });
 
   it("reports failures with counts", async () => {
